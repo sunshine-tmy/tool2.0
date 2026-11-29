@@ -10,7 +10,13 @@ import { componentPlatformForRuntime } from "./component-platform";
 // 目录暂时为空是因为当前没有已构建并签名的包，不能用临时链接或本机开发环境冒充正式安装资产。
 export function bundledComponentCatalogForRuntime(): ComponentCatalog {
   const platform = componentPlatformForRuntime();
-  if (platform === "win32-x64") return { ...windowsComponentCatalog };
-  if (platform === "darwin-arm64") return { ...macArm64ComponentCatalog };
-  return { manifests: [], trustedPublicKeys: {} };
+  const catalog =
+    platform === "win32-x64"
+      ? windowsComponentCatalog
+      : platform === "darwin-arm64"
+        ? macArm64ComponentCatalog
+        : undefined;
+  if (!catalog) return { manifests: [], trustedPublicKeys: {} };
+  // Keep signed release assets/local installations intact, but no longer offer the retired feature.
+  return { ...catalog, manifests: catalog.manifests.filter((manifest) => manifest.id !== "xhs-translation") };
 }

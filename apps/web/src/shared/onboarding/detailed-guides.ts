@@ -22,7 +22,7 @@ const archive = (id: string, title: string, context: string, steps: GuideStep[])
   title,
   context,
   steps,
-  version: 1,
+  version: id === "archive-detail" ? 2 : 1,
   module: "多媒体内容归档",
   route: "/tools/media-archive",
   root: "archive-page"
@@ -206,7 +206,7 @@ export const detailedGuides: Guide[] = [
       "footer",
       "archive-detail-actions",
       "ZIP、发布标记与删除",
-      "下载全部 ZIP 会包含当前归档媒体。发布标记只是整理状态；删除归档、生成英文及保存翻译需要你主动执行并遵守原有确认规则。",
+      "下载全部 ZIP 会包含当前归档媒体。发布标记只是整理状态；删除归档需要你主动执行并遵守原有确认规则。",
       detail
     )
   ]),
@@ -243,36 +243,6 @@ export const detailedGuides: Guide[] = [
       "先在归档列表选中作品，再打开移动到分组，核对目标和作品数量后确认。未选择作品时不自动勾选。",
       "archive-group-root",
       "archive-group-move"
-    )
-  ]),
-  archive("archive-translation", "英文编辑", "archive-translation", [
-    s(
-      "title",
-      "archive-translation-title",
-      "编辑英文标题",
-      "这里编辑真实归档已有的英文译文。机器翻译与人工编辑分别保留，教程不会生成翻译或覆盖输入。",
-      "archive-translation-dialog"
-    ),
-    s(
-      "body",
-      "archive-translation-body",
-      "正文与话题",
-      "分别核对正文和话题译文，不同作品可能没有正文或话题。输入限制以表单为准。",
-      "archive-translation-dialog"
-    ),
-    s(
-      "topics",
-      "archive-translation-topics",
-      "话题译文",
-      "有话题时逐条编辑对应英文，保留与原话题的对应关系。当前作品没有话题时不新增空字段。",
-      "archive-translation-body"
-    ),
-    s(
-      "save",
-      "archive-translation-actions",
-      "取消、保存与版本",
-      "保存会写入人工编辑；取消不保存。后台归档变更时仍遵守原有版本校验。教程不会点击保存或恢复机器翻译。",
-      "archive-translation-dialog"
     )
   ]),
   ...(["watermark", "audio"] as const).map((mode) =>

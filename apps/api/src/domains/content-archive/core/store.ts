@@ -245,9 +245,35 @@ export class ContentArchiveStore {
               await fsp.copyFile(source, path.join(stagingDirectory, path.basename(asset.fileName)));
           }
         }
+        // Re-fetching the same source must preserve a saved rotation and its cover.
+        for (const rotated of previousItem?.media.filter(
+          (media) => media.rotationEdit && !isCapturedVideoFrame(media)
+        ) ?? []) {
+          const incoming = nextItem.media.find((media) => media.id === rotated.id);
+          if (!incoming || !archiveMediaAssets(rotated).some((file) => file.checksum === incoming.checksum))
+            throw new ContentArchiveStoreError("ARCHIVE_EDIT_SOURCE_CHANGED", 409, "源素材已变化，已保留旋转成品");
+          nextItem.media[nextItem.media.indexOf(incoming)] = structuredClone(rotated);
+          for (const asset of archiveMediaAssets(rotated))
+            await fsp.copyFile(
+              path.join(target, path.basename(asset.fileName)),
+              path.join(stagingDirectory, path.basename(asset.fileName))
+            );
+          if (["video", "live-photo"].includes(rotated.kind) && previousItem) {
+            const cover = previousItem.media.find(
+              (media) => media.id === previousItem.coverMediaId && media.kind === "cover"
+            );
+            if (cover) {
+              const at = nextItem.media.findIndex((media) => media.id === cover.id);
+              if (at >= 0) nextItem.media[at] = structuredClone(cover);
+              else nextItem.media.push(structuredClone(cover));
+              nextItem.coverMediaId = cover.id;
+              await fsp.copyFile(path.join(target, cover.fileName), path.join(stagingDirectory, cover.fileName));
+            }
+          }
+        }
         // 重新获取只能更新同一原片；不得覆盖已经保存的配乐、原片和选曲快照。
         for (const edited of previousItem?.media.filter(
-          (media) => media.audioEdit && media.checksum !== media.audioEdit.original.checksum
+          (media) => !media.rotationEdit && media.audioEdit && media.checksum !== media.audioEdit.original.checksum
         ) ?? []) {
           const incoming = nextItem.media.find((media) => media.id === edited.id);
           if (!incoming || (!edited.derivedFromImages && incoming.checksum !== edited.audioEdit!.original.checksum))
@@ -297,9 +323,11 @@ export class ContentArchiveStore {
         }
 
         for (const frame of retainedFrames) {
-          const previousPath = path.join(target, path.basename(frame.fileName));
-          const stagedPath = path.join(stagingDirectory, path.basename(frame.fileName));
-          await fsp.copyFile(previousPath, stagedPath);
+          for (const asset of archiveMediaAssets(frame)) {
+            const previousPath = path.join(target, path.basename(asset.fileName));
+            const stagedPath = path.join(stagingDirectory, path.basename(asset.fileName));
+            await fsp.copyFile(previousPath, stagedPath);
+          }
         }
 
         const manifestPath = path.join(stagingDirectory, "manifest.json");
@@ -501,6 +529,14 @@ export class ContentArchiveStore {
           throw new Error("ARCHIVE_MEDIA_PATH_INVALID");
         const directory = path.join(this.config.xhsArchiveItemsDir, safeId(itemId));
         const target = path.join(directory, frame.fileName);
+        const rotationBackups = frame.rotationEdit
+          ? archiveMediaAssets(frame).filter((file) => file.fileName !== frame.fileName)
+          : [];
+        for (const asset of rotationBackups) {
+          const backup = path.join(directory, path.basename(asset.fileName));
+          if (this.mediaReadPins.has(backup))
+            throw new ContentArchiveStoreError("XHS_FRAME_BUSY", 409, "截帧来源正在下载或导出，请稍后重试删除");
+        }
         const moved = await exists(target);
         if (this.mediaReadPins.has(target))
           throw new ContentArchiveStoreError("XHS_FRAME_BUSY", 409, "截帧正在下载或导出，请完成后重试删除");
@@ -526,6 +562,13 @@ export class ContentArchiveStore {
         }
         this.items.set(itemId, next);
         if (moved) await fsp.rm(pendingDeletion, { force: true }).catch(() => undefined);
+        const retainedNames = new Set(
+          next.media.flatMap((media) => archiveMediaAssets(media).map((asset) => asset.fileName))
+        );
+        for (const asset of rotationBackups) {
+          if (!retainedNames.has(asset.fileName))
+            await fsp.rm(path.join(directory, path.basename(asset.fileName)), { force: true }).catch(() => undefined);
+        }
         return structuredClone(next);
       })
     );
@@ -616,7 +659,13 @@ export class ContentArchiveStore {
       );
   }
 
-  async beginVideoEdit(itemId: string, mediaId: string, checksum: string, revision: number, allowImages = false) {
+  async beginVideoEdit(
+    itemId: string,
+    mediaId: string,
+    checksum: string,
+    revision: number,
+    allowImages: boolean | "visual" = false
+  ) {
     await this.initialize();
     return this.withItemMutation(itemId, async () => {
       this.assertVideoEditIdle(itemId);
@@ -625,7 +674,8 @@ export class ContentArchiveStore {
       if (!item || !media) throw new ContentArchiveStoreError("ARCHIVE_MEDIA_NOT_FOUND", 404, "归档媒体不存在");
       if (
         !["video", "live-photo"].includes(media.kind) &&
-        !(allowImages && media.kind === "image" && !media.frameSourceMediaId)
+        !(allowImages === "visual" && ["image", "cover"].includes(media.kind)) &&
+        !(allowImages === true && media.kind === "image" && !media.frameSourceMediaId)
       )
         throw new ContentArchiveStoreError("ARCHIVE_EDIT_VIDEO_REQUIRED", 400, "请选择视频媒体编辑配乐");
       if (media.checksum !== checksum || (media.audioEdit?.revision ?? 0) !== revision)
@@ -718,6 +768,69 @@ export class ContentArchiveStore {
             const files = await inspectArchiveFiles(this.fileMetadata, next, directory, directory, this.entityKind);
             await this.persistItem(next, () => {
               persistCompletion?.();
+              this.fileMetadata.removeForEntity("xhs-media", media.id);
+              if (cover) this.fileMetadata.removeForEntity("xhs-media", cover.id);
+              for (const file of files) this.database.upsertFile(file);
+            });
+          });
+        } catch (error) {
+          for (const file of moved) await fsp.rm(file, { force: true }).catch(() => undefined);
+          throw error;
+        }
+        this.items.set(itemId, next);
+        return structuredClone(next);
+      })
+    );
+  }
+
+  async saveMediaRotation(
+    itemId: string,
+    token: string,
+    checksum: string,
+    media: ContentArchiveMedia,
+    staging: string,
+    addedFiles: string[],
+    cover?: ContentArchiveMedia,
+    signal?: AbortSignal
+  ) {
+    await assertArchiveStaging(staging, this.config.xhsArchiveStagingDir);
+    return this.withStorageMutation(() =>
+      this.withItemMutation(itemId, async () => {
+        signal?.throwIfAborted();
+        const current = this.items.get(itemId);
+        const previous = current?.media.find((entry) => entry.id === media.id);
+        if (!current || !previous || previous.checksum !== checksum || this.videoEditLeases.get(itemId) !== token)
+          throw new ContentArchiveStoreError("ARCHIVE_EDIT_CONFLICT", 409, "素材已更新，请重新打开归档后旋转");
+        const next = structuredClone(current);
+        next.media[next.media.findIndex((entry) => entry.id === media.id)] = structuredClone(media);
+        if (cover) {
+          const index = next.media.findIndex((entry) => entry.id === cover.id);
+          if (index < 0) next.media.push(structuredClone(cover));
+          else next.media[index] = structuredClone(cover);
+          next.coverMediaId = cover.id;
+        }
+        next.totalBytes = archiveMediaBytes(next.media);
+        next.updatedAt = new Date().toISOString();
+        if (!isContentArchiveItem(next)) throw new Error("ARCHIVE_PAYLOAD_INVALID");
+        const used = [...this.items.values()].reduce((sum, item) => sum + item.totalBytes, 0);
+        if (used - current.totalBytes + next.totalBytes > this.config.xhsArchiveMaxStorageBytes)
+          throw new ContentArchiveStoreError("ARCHIVE_STORAGE_QUOTA_EXCEEDED", 413, "归档空间不足，原素材已保留");
+        const allowed = new Set(next.media.flatMap((entry) => archiveMediaAssets(entry).map((file) => file.fileName)));
+        const directory = path.join(this.config.xhsArchiveItemsDir, safeId(itemId));
+        const moved: string[] = [];
+        try {
+          for (const name of addedFiles) {
+            if (!allowed.has(name) || path.basename(name) !== name || /[:\\\\]/.test(name))
+              throw new Error("ARCHIVE_MEDIA_PATH_INVALID");
+            const target = path.join(directory, name);
+            if (await exists(target)) throw new Error("ARCHIVE_EDIT_FILE_CONFLICT");
+            await fsp.rename(path.join(staging, name), target);
+            moved.push(target);
+          }
+          signal?.throwIfAborted();
+          await replaceArchiveManifest(directory, next, async () => {
+            const files = await inspectArchiveFiles(this.fileMetadata, next, directory, directory, this.entityKind);
+            await this.persistItem(next, () => {
               this.fileMetadata.removeForEntity("xhs-media", media.id);
               if (cover) this.fileMetadata.removeForEntity("xhs-media", cover.id);
               for (const file of files) this.database.upsertFile(file);

@@ -3,7 +3,6 @@ import path from "node:path";
 import { type AppConfig } from "../config";
 import { XhsAuthManager } from "../domains/content-archive/providers/xiaohongshu/auth";
 import { XhsRuntimeManager } from "../domains/content-archive/providers/xiaohongshu/runtime";
-import { XhsTranslationRuntime } from "../domains/content-archive/core/translation-runtime";
 import { XhsArchiveStore } from "../domains/content-archive/compat/xhs/store";
 import { bundledComponentCatalogForRuntime } from "../modules/components/catalog";
 import { ComponentManager, type ComponentManagerOptions } from "../modules/components/component-manager";
@@ -26,6 +25,14 @@ export async function createAppServices(config: AppConfig, remoteAddressResolver
   const { database } = await openToolboxDatabase(config);
   const fileMetadata = new FileMetadataRepository(database, config.storageRoot);
   const taskStore = createTaskStore(1000, database);
+  // Retired archive translation jobs must not remain permanently active after upgrade.
+  for (const task of taskStore.list()) {
+    if (
+      ["xhs-translation", "media-archive-translation"].includes(task.toolId) &&
+      ["pending", "running"].includes(task.status)
+    )
+      taskStore.update(task.id, { status: "failed", error: "归档翻译功能已移除，此任务不再执行" });
+  }
   const remoteFetch = createRemoteFetch({ resolver: remoteAddressResolver });
   const tiktokRuntime = new TikTokRuntime({
     proxy: config.tiktokHttpsProxy,
@@ -38,7 +45,6 @@ export async function createAppServices(config: AppConfig, remoteAddressResolver
   const xhsRuntimeServices: {
     runtime?: XhsRuntimeManager;
     auth?: XhsAuthManager;
-    translationRuntime?: XhsTranslationRuntime;
   } = {};
   const diagnosticsState: { service?: DiagnosticsService } = {};
   const componentManager: ComponentManager = new ComponentManager({
@@ -54,7 +60,6 @@ export async function createAppServices(config: AppConfig, remoteAddressResolver
     onBeforeUninstall: async (componentId) => {
       await stopCapabilityBeforeUninstall(componentId);
       if (componentId === "xhs-archive") await xhsRuntimeServices.runtime?.stop();
-      if (componentId === "xhs-translation") await xhsRuntimeServices.translationRuntime?.stop();
       if (componentId === "xhs-browser") await xhsRuntimeServices.auth?.stop();
       if (componentId === "xhs-browser") await profileReader?.stop();
       if (componentId === "xhs-browser" || componentId === "douyin-archive") await douyinRuntime?.stop();
@@ -94,10 +99,8 @@ export async function createAppServices(config: AppConfig, remoteAddressResolver
   refreshDesktopCapabilities = desktopCapabilityRuntime.afterMutation;
   xhsRuntimeServices.runtime = new XhsRuntimeManager(config, componentManager);
   xhsRuntimeServices.auth = new XhsAuthManager(config, componentManager);
-  xhsRuntimeServices.translationRuntime = new XhsTranslationRuntime(config, componentManager);
   const xhsRuntime = xhsRuntimeServices.runtime;
   const xhsAuth = xhsRuntimeServices.auth;
-  const xhsTranslationRuntime = xhsRuntimeServices.translationRuntime;
   const imageWorker = createImageAiWorkerClient(config);
   const videoWorker = createVideoAiWorkerClient(config);
   const chatterboxWorker = createChatterboxWorkerClient(config);
@@ -148,7 +151,6 @@ export async function createAppServices(config: AppConfig, remoteAddressResolver
     inferenceResources,
     xhsRuntime,
     xhsAuth,
-    xhsTranslationRuntime,
     diagnosticService
   };
 }

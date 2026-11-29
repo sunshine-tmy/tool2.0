@@ -7,6 +7,7 @@ export function mediaFile(media: ContentArchiveMedia): ArchiveEditFile {
 export function archiveMediaAssets(media: ContentArchiveMedia, includePending = true): ArchiveEditFile[] {
   const files = [
     mediaFile(media),
+    ...(media.rotationEdit ? [media.rotationEdit.source, ...media.rotationEdit.assets] : []),
     ...(media.audioEdit
       ? [
           media.audioEdit.original,

@@ -212,7 +212,7 @@ export function createDesktopApplication(options: DesktopApplicationOptions) {
       }
       backendOrigin = await backend.start();
       backend.monitorUnexpectedExit();
-      if (process.platform === "darwin" && !resumeMonitorRegistered) {
+      if (!resumeMonitorRegistered) {
         powerMonitor.on("resume", () => backend?.notifyResume());
         resumeMonitorRegistered = true;
       }

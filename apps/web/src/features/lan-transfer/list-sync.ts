@@ -21,11 +21,13 @@ export function startLanListSync(refresh: () => Promise<unknown>, intervalMs = 3
   };
   document.addEventListener("visibilitychange", resume);
   window.addEventListener("focus", resume);
+  window.addEventListener("online", resume);
   timer = setTimeout(tick, intervalMs);
   return () => {
     stopped = true;
     clearTimeout(timer);
     document.removeEventListener("visibilitychange", resume);
     window.removeEventListener("focus", resume);
+    window.removeEventListener("online", resume);
   };
 }

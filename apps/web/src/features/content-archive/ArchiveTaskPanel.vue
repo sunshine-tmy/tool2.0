@@ -1,4 +1,4 @@
-<!-- 中文模块说明：小红书归档前端模块，负责列表、详情、媒体和翻译交互 -->
+<!-- 中文模块说明：小红书归档前端模块，负责列表、详情、媒体和原文交互 -->
 <template>
   <section ref="panel" class="workspace-panel fetch-panel">
     <div class="archive-acquire-grid">

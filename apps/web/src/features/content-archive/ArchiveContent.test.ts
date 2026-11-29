@@ -2,11 +2,10 @@
 /** 使用真实展示组件验证平台原文、身份缺省和编辑版本，不只验证 props 派发。 */
 import { defineComponent, h, ref } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
-import { NDrawer, NDrawerContent, NInput, NModal } from "naive-ui";
+import { NDrawer, NDrawerContent } from "naive-ui";
 import { describe, expect, it, vi } from "vitest";
 import ArchiveFacts from "./ArchiveFacts.vue";
-import BilingualContent from "./BilingualContent.vue";
-import TranslationEditModal from "./TranslationEditModal.vue";
+import ArchiveTextContent from "./ArchiveTextContent.vue";
 import { archiveFixture, translationFixture } from "./__tests__/fixtures";
 import { formatArchiveDate } from "./format-date";
 import { copyTextToClipboard } from "../../shared/utils/clipboard";
@@ -46,7 +45,7 @@ describe("双平台内容展示与编辑", () => {
                   { title: "存档详情", closable: true },
                   {
                     default: () =>
-                      h(BilingualContent, {
+                      h(ArchiveTextContent, {
                         item: item.value,
                         onCopy: (text) => {
                           pending = copyTextToClipboard(text, { clipboard });
@@ -106,10 +105,10 @@ describe("双平台内容展示与编辑", () => {
               ],
               translation: translationFixture()
             });
-      const wrapper = mount(BilingualContent, { props: { item, compact: true } });
+      const wrapper = mount(ArchiveTextContent, { props: { item, compact: true } });
       for (const label of ["复制标题", "复制正文", "复制话题"]) {
         const button = wrapper.findAll("button").find((button) => button.text() === label)!;
-        expect(button.element.closest(".bilingual-section-head")).not.toBeNull();
+        expect(button.element.closest(".archive-copy-section-head")).not.toBeNull();
         await button.trigger("click");
       }
       expect(wrapper.emitted("copy")).toEqual(
@@ -138,7 +137,7 @@ describe("双平台内容展示与编辑", () => {
     }
   );
   it("空标题不可复制，缺少正文与话题时不展示对应按钮", async () => {
-    const wrapper = mount(BilingualContent, {
+    const wrapper = mount(ArchiveTextContent, {
       props: { item: archiveFixture({ title: "", description: undefined, topics: [] }) }
     });
     const buttons = wrapper.findAll("button");
@@ -182,52 +181,16 @@ describe("双平台内容展示与编辑", () => {
     wrapper.unmount();
   });
   it.each(["douyin", "tiktok"] as const)("%s 保留原始正文与字面标记，小红书使用其独有的文本规则", (platform) => {
-    const dy = mount(BilingualContent, {
+    const dy = mount(ArchiveTextContent, {
       props: { item: archiveFixture({ platform, rawText: "完整[彩虹R] #风景[话题]#" }) }
     });
     expect(dy.get(".source-body").text()).toBe("完整[彩虹R] #风景[话题]#");
     expect(dy.get("h3").text()).toBe("日落[微笑R]");
     dy.unmount();
-    const xhs = mount(BilingualContent, { props: { item: archiveFixture({ translation: translationFixture() }) } });
+    const xhs = mount(ArchiveTextContent, { props: { item: archiveFixture({ translation: translationFixture() }) } });
     expect(xhs.get("h3").text()).toBe("日落🙂");
     expect(xhs.get(".source-body").text()).toBe("晚霞");
-    expect(xhs.text()).toContain("Golden evening");
+    expect(xhs.text()).not.toContain("Golden evening");
     xhs.unmount();
-  });
-  it("打开后固定 sourceHash，刷新同一归档不能偷偷提交新版本哈希", async () => {
-    const wrapper = mount(TranslationEditModal, {
-      props: { show: true, item: archiveFixture({ translation: translationFixture() }) },
-      global: {
-        stubs: {
-          Teleport: true,
-          "n-modal": defineComponent({ template: "<div><slot/><slot name='footer'/></div>" }),
-          NModal: defineComponent({ template: "<div><slot/><slot name='footer'/></div>" }),
-          NForm: defineComponent({ template: "<div><slot/></div>" }),
-          NFormItem: defineComponent({ template: "<div><slot/></div>" }),
-          NInput: true,
-          NButton: defineComponent({ template: "<button><slot/></button>" })
-        }
-      }
-    });
-    const changed = archiveFixture({ translation: { ...translationFixture(), sourceHash: "b".repeat(64) } });
-    await wrapper.setProps({ item: changed });
-    expect(wrapper.html()).toContain("保存英文");
-    const inputs = wrapper.findAllComponents(NInput);
-    inputs[0]!.vm.$emit("update:value", "New edited title");
-    inputs[1]!.vm.$emit("update:value", "New edited body");
-    inputs[2]!.vm.$emit("update:value", "New topic");
-    const save = wrapper.findAll("button").find((button) => button.text() === "保存英文")!;
-    await save.trigger("click");
-    expect(wrapper.emitted("save")?.[0]?.[0]).toMatchObject({
-      sourceHash: "a".repeat(64),
-      title: { edited: "New edited title" }
-    });
-    await wrapper
-      .findAll("button")
-      .find((button) => button.text() === "取消")!
-      .trigger("click");
-    wrapper.findComponent(NModal).vm.$emit("update:show", false);
-    expect(wrapper.emitted("update:show")).toEqual([[false], [false]]);
-    wrapper.unmount();
   });
 });

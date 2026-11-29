@@ -27,7 +27,6 @@ export async function registerBusinessRoutes(app: FastifyInstance, config: AppCo
     tiktokRuntime,
     xhsRuntime,
     xhsAuth,
-    xhsTranslationRuntime,
     componentManager,
     inferenceResources
   } = services;
@@ -63,7 +62,6 @@ export async function registerBusinessRoutes(app: FastifyInstance, config: AppCo
     runtime: xhsRuntime,
     auth: xhsAuth,
     components: componentManager,
-    translationRuntime: xhsTranslationRuntime,
     store: xhsStore,
     douyinRuntime,
     tiktokRuntime,

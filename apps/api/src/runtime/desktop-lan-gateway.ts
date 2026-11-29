@@ -3,6 +3,7 @@
  */
 import http, { type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
 import net from "node:net";
+import { randomUUID } from "node:crypto";
 import { isPrivateLanIPv4 } from "../domains/lan-transfer/access";
 import { listTools } from "@toolbox/shared";
 
@@ -26,6 +27,8 @@ const HOP_BY_HOP_HEADERS = new Set([
 
 export type DesktopLanGateway = {
   port: number;
+  readonly activeRequests: number;
+  probe(host: string): Promise<boolean>;
   close(): Promise<void>;
 };
 
@@ -56,13 +59,37 @@ export async function startDesktopLanGateway(
   try {
     ({ server, port } = await listenGateway(upstream, preferred));
   } catch (error) {
-    if (preferred === 0 || !isAddressInUse(error)) throw error;
+    if (preferred === 0 || !isPortUnavailable(error)) throw error;
     // A port collision (for example another local development service) must not disable desktop startup.
     ({ server, port } = await listenGateway(upstream, 0));
   }
 
+  return serverGateway(server, port);
+}
+
+const HEALTH_PATH = "/.well-known/toolbox-lan-health";
+const identities = new WeakMap<Server, string>();
+const activity = new WeakMap<Server, { count: number }>();
+
+function serverGateway(server: Server, port: number): DesktopLanGateway {
+  const identity = identities.get(server)!;
   return {
     port,
+    get activeRequests() {
+      return activity.get(server)?.count ?? 0;
+    },
+    probe: (host) =>
+      new Promise<boolean>((resolve) => {
+        const request = http.get({ host, port, path: HEALTH_PATH, agent: false }, (response) => {
+          const valid = response.statusCode === 204 && response.headers["x-toolbox-lan-instance"] === identity;
+          response.on("error", () => resolve(false));
+          response.resume();
+          resolve(valid);
+        });
+        const timer = setTimeout(() => request.destroy(new Error("LAN probe timed out")), 2500);
+        request.once("error", () => resolve(false));
+        request.once("close", () => clearTimeout(timer));
+      }),
     close: () => closeServer(server)
   };
 }
@@ -79,7 +106,29 @@ export function isPrivateLanClientAddress(address: string | undefined) {
 
 function listenGateway(upstream: URL, port: number) {
   return new Promise<{ server: Server; port: number }>((resolve, reject) => {
-    const server = http.createServer((request, response) => proxyAllowedRequest(request, response, upstream));
+    const state = { count: 0 };
+    const identity = randomUUID();
+    const server = http.createServer({ requestTimeout: 0, headersTimeout: 30_000 }, (request, response) => {
+      // 独立探针验证监听身份，不排队等待业务 API、上传或模型处理。
+      if (
+        request.url === HEALTH_PATH &&
+        request.method === "GET" &&
+        isPrivateLanClientAddress(request.socket.remoteAddress) &&
+        safeRequestUrl(request)
+      ) {
+        response.writeHead(204, { "x-toolbox-lan-instance": identity, "cache-control": "no-store" });
+        response.end();
+        return;
+      }
+      state.count++;
+      response.once("close", () => state.count--);
+      proxyAllowedRequest(request, response, upstream);
+    });
+    identities.set(server, identity);
+    activity.set(server, state);
+    // 超大文件不设整次请求时限，只回收没有任何网络活动的连接。
+    server.setTimeout(120_000, (socket) => socket.destroy());
+    server.on("error", (error) => console.warn("Desktop LAN listener error", error));
     const onError = (error: NodeJS.ErrnoException) => {
       server.removeListener("listening", onListening);
       reject(error);
@@ -138,10 +187,13 @@ function proxyAllowedRequest(request: http.IncomingMessage, response: ServerResp
       const responseHeaders = sanitizeLanResponseHeaders(filterHeaders(upstreamResponse.headers));
       response.writeHead(upstreamResponse.statusCode ?? 502, responseHeaders);
       upstreamResponse.pipe(response);
+      upstreamResponse.on("error", () => response.destroy());
+      response.once("close", () => upstreamResponse.destroy());
     }
   );
 
   upstreamRequest.on("error", () => {
+    if (response.destroyed || response.writableEnded) return;
     if (response.headersSent) {
       response.destroy();
       return;
@@ -150,6 +202,9 @@ function proxyAllowedRequest(request: http.IncomingMessage, response: ServerResp
     response.end("Toolbox service is temporarily unavailable");
   });
   request.on("aborted", () => upstreamRequest.destroy());
+  request.on("error", () => upstreamRequest.destroy());
+  response.on("error", () => upstreamRequest.destroy());
+  upstreamRequest.setTimeout(120_000, () => upstreamRequest.destroy(new Error("LAN upstream idle timeout")));
   response.on("close", () => {
     if (!response.writableEnded) upstreamRequest.destroy();
   });
@@ -259,13 +314,25 @@ function isLoopbackHost(hostname: string) {
   return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1" || hostname.startsWith("127.");
 }
 
-function isAddressInUse(error: unknown): error is NodeJS.ErrnoException {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "EADDRINUSE";
+function isPortUnavailable(error: unknown): error is NodeJS.ErrnoException {
+  // Windows 的排除端口/独占绑定也可能返回 EACCES，而不只是 EADDRINUSE。
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error.code === "EADDRINUSE" || error.code === "EACCES")
+  );
 }
 
 function closeServer(server: Server) {
   if (!server.listening) return Promise.resolve();
   return new Promise<void>((resolve, reject) => {
-    server.close((error) => (error ? reject(error) : resolve()));
+    const timer = setTimeout(() => server.closeAllConnections(), 2000);
+    timer.unref();
+    server.close((error) => {
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve();
+    });
   });
 }

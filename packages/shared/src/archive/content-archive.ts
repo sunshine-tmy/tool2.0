@@ -28,6 +28,64 @@ const ContentIdSchema = Type.String({
   pattern: "^[^\\s\\x00-\\x1f\\x7f](?:[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f])?$"
 });
 export const CONTENT_ARCHIVE_MAX_PAGE_SIZE = 500;
+export const ArchiveBatchDownloadInputSchema = Type.Object(
+  {
+    onlyVideos: Type.Optional(Type.Boolean()),
+    snapshot: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
+    itemIds: Type.Array(Type.String({ minLength: 6, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" }), {
+      minItems: 1,
+      maxItems: CONTENT_ARCHIVE_MAX_PAGE_SIZE,
+      uniqueItems: true
+    })
+  },
+  { additionalProperties: false }
+);
+export const ArchiveBatchDownloadReadySchema = Type.Object(
+  {
+    downloadUrl: Type.String(),
+    count: Type.Integer({ minimum: 1, maximum: CONTENT_ARCHIVE_MAX_PAGE_SIZE })
+  },
+  { additionalProperties: false }
+);
+export type ArchiveBatchDownloadInput = Static<typeof ArchiveBatchDownloadInputSchema>;
+export const ArchiveBatchDownloadEntrySchema = Type.Object(
+  {
+    id: Type.String(),
+    itemId: Type.String(),
+    title: Type.String(),
+    path: Type.String(),
+    kind: Type.Union([
+      Type.Literal("video"),
+      Type.Literal("image"),
+      Type.Literal("cover"),
+      Type.Literal("audio"),
+      Type.Literal("document")
+    ]),
+    mediaId: Type.Optional(Type.String()),
+    videoPath: Type.Optional(Type.String()),
+    thumbnailUrl: Type.Optional(Type.String()),
+    previewUrl: Type.Optional(Type.String()),
+    size: Type.Integer({ minimum: 0 })
+  },
+  { additionalProperties: false }
+);
+export const ArchiveBatchDownloadPreviewSchema = Type.Object(
+  {
+    snapshot: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+    archiveCount: Type.Integer({ minimum: 1, maximum: CONTENT_ARCHIVE_MAX_PAGE_SIZE }),
+    entries: Type.Array(ArchiveBatchDownloadEntrySchema)
+  },
+  { additionalProperties: false }
+);
+export type ArchiveBatchDownloadPreview = Static<typeof ArchiveBatchDownloadPreviewSchema>;
+export const ArchiveMediaRotationInputSchema = Type.Object(
+  {
+    checksum: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+    direction: Type.Union([Type.Literal("left"), Type.Literal("right")])
+  },
+  { additionalProperties: false }
+);
+export type ArchiveMediaRotationInput = Static<typeof ArchiveMediaRotationInputSchema>;
 export const CONTENT_ARCHIVE_PAGE_SIZES = [50, 100, 200, CONTENT_ARCHIVE_MAX_PAGE_SIZE] as const;
 export const ContentArchiveMediaSchema = XhsArchiveMediaSchema;
 export const ContentArchiveItemSchema = Type.Composite(

@@ -3,11 +3,13 @@
  */
 import { startBackend } from "./bootstrap";
 import { getConfig } from "./config";
-import { startDesktopLanGateway, type DesktopLanGateway } from "./runtime/desktop-lan-gateway";
+import { DesktopLanService } from "./runtime/desktop-lan-service";
 import { createRuntimeLayout, type RuntimeLayout } from "./runtime/runtime-layout";
 import { createDesktopWorkerSession, workerSessionEnvironment } from "./runtime/worker-session";
 import { desktopServiceEnvironment } from "./runtime/desktop-service-ports";
 import { diagnosticFailure } from "@toolbox/shared";
+import { DiagnosticJournal } from "@toolbox/runtime-core";
+import path from "node:path";
 
 type ParentMessage = { type?: unknown; id?: unknown; confirmed?: unknown };
 type ParentPort = {
@@ -47,16 +49,9 @@ try {
     onShutdownStage: (stage) => parentPort.postMessage({ type: "shutdown-stage", stage })
   });
   config.port = Number(new URL(backend.origin).port);
-  let lanGateway: DesktopLanGateway;
-  try {
-    lanGateway = await startDesktopLanGateway(backend.origin, config.lanTransferWebPort);
-    config.lanTransferWebPort = lanGateway.port;
-  } catch (error) {
-    // LAN sharing is optional; keep the desktop app usable and report no share URLs if the gateway cannot start.
-    config.lanTransferWebPort = 0;
-    console.warn("Desktop LAN transfer gateway could not start", error);
-    lanGateway = { port: 0, close: async () => undefined };
-  }
+  const lanJournal = new DiagnosticJournal(path.join(config.storageRoot, "..", "logs"));
+  const lanGateway = new DesktopLanService(config, backend.origin, (code) => lanJournal.record("lan", code));
+  await lanGateway.start();
   parentPort.postMessage({ type: "ready", origin: backend.origin });
 
   let closing: Promise<void> | undefined;
@@ -78,6 +73,7 @@ try {
 
   parentPort.on("message", (event) => {
     if (event.data?.type === "system-resume") {
+      void lanGateway.check();
       void backend.shutdown.resume().catch((error) => {
         console.warn("Unable to verify local AI workers after system resume", error);
       });

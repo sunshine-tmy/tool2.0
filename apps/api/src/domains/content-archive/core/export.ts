@@ -3,7 +3,6 @@ import path from "node:path";
 import {
   normalizeXhsText,
   parseXhsContentText,
-  resolveXhsTranslationField,
   type ContentArchivePlatform,
   type ContentArchiveMedia,
   type XhsArchiveItem
@@ -40,63 +39,17 @@ export function archiveExportDocuments(item: ArchiveExportItem) {
     },
     { name: "原始文案.txt", text: item.rawText ?? item.description ?? "" }
   ];
-  const translation = item.translation;
-  const effective = resolveXhsTranslationField;
-  if (translation?.status === "ready") {
-    const englishTopics = translation.topics.map((topic) => `#${effective(topic)}`).join(" ");
-    documents.push(
-      {
-        name: "Content-English.txt",
-        text: [
-          `Title: ${effective(translation.title)}`,
-          `Author: ${item.author?.name ?? ""}`,
-          `Platform: ${platform}`,
-          `Source: ${item.canonicalUrl}`,
-          "",
-          effective(translation.description),
-          englishTopics ? `\nTopics: ${englishTopics}` : ""
-        ].join("\n")
-      },
-      {
-        name: "内容-中英双语.txt",
-        text: [
-          `标题：${title}`,
-          `Title: ${effective(translation.title)}`,
-          `作者：${item.author?.name ?? ""}`,
-          `平台：${label}`,
-          `来源：${item.canonicalUrl}`,
-          "",
-          "正文：",
-          body,
-          "",
-          "Description:",
-          effective(translation.description),
-          sourceTopics ? `\n话题：${sourceTopics}` : "",
-          englishTopics ? `Topics: ${englishTopics}` : ""
-        ].join("\n")
-      }
-    );
-  }
+  const { translation: _historicalTranslation, ...metadata } = item;
   documents.push({
     name: "metadata.json",
     text: JSON.stringify(
       {
-        ...item,
+        ...metadata,
         platform,
         contentId: item.contentId ?? item.noteId,
         title,
         description:
-          platform === "xiaohongshu" && item.description ? normalizeXhsText(item.description) : item.description,
-        translation: translation
-          ? {
-              ...translation,
-              effective: {
-                title: effective(translation.title),
-                description: effective(translation.description),
-                topics: translation.topics.map((topic) => ({ topicId: topic.topicId, value: effective(topic) }))
-              }
-            }
-          : undefined
+          platform === "xiaohongshu" && item.description ? normalizeXhsText(item.description) : item.description
       },
       null,
       2

@@ -49,7 +49,7 @@ export function registerArchivePreviewRoutes(
         .header("accept-ranges", "bytes")
         .header("content-type", value.media.mimeType)
         .header("x-content-type-options", "nosniff");
-      if (value.media.audioEdit) reply.header("cache-control", "no-store");
+      if (value.media.audioEdit || value.media.rotationEdit) reply.header("cache-control", "no-store");
       if (request.query.download === "1")
         reply.header(
           "content-disposition",

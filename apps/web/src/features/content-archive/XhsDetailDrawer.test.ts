@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { NModal } from "naive-ui";
 import type { ContentArchiveItem } from "@toolbox/shared";
 import XhsDetailDrawer from "./XhsDetailDrawer.vue";
-import BilingualContent from "./BilingualContent.vue";
+import ArchiveTextContent from "./ArchiveTextContent.vue";
 import MediaGallery from "./MediaGallery.vue";
 
 const item = {
@@ -31,13 +31,9 @@ describe("归档居中详情弹窗", () => {
         publishedElsewhere: false,
         formatDate: () => "刚刚",
         removeItem: vi.fn(),
-        translateDetail: vi.fn(),
-        editTranslation: vi.fn(),
-        resetTranslation: vi.fn(),
-        hasEdited: () => false,
         zipUrl: () => "/zip"
       },
-      global: { stubs: { Teleport: true, MediaGallery: true, BilingualContent: true } }
+      global: { stubs: { Teleport: true, MediaGallery: true, ArchiveTextContent: true } }
     });
     const button = () => wrapper.get(".detail-actions button:first-child");
     try {
@@ -77,18 +73,13 @@ describe("归档居中详情弹窗", () => {
         detail: item,
         formatDate: () => "刚刚",
         removeItem,
-        translateDetail: vi.fn(),
-        editTranslation: vi.fn(),
-        resetTranslation: vi.fn(),
-        hasEdited: () => false,
         zipUrl: (id: string) => `/zip/${id}`
       },
       global: {
         stubs: {
           NButton: ButtonStub,
           MediaGallery: true,
-          BilingualContent: true,
-          Languages: true,
+          ArchiveTextContent: true,
           Trash2: true
         }
       },
@@ -104,7 +95,7 @@ describe("归档居中详情弹窗", () => {
     expect(wrapper.emitted("editAudio")).toEqual([["video-123"]]);
     wrapper.findComponent(MediaGallery).vm.$emit("editWatermark", "video-456");
     expect(wrapper.emitted("editWatermark")).toEqual([["video-456"]]);
-    wrapper.findComponent(BilingualContent).vm.$emit("copy", "抽屉标题", "标题");
+    wrapper.findComponent(ArchiveTextContent).vm.$emit("copy", "抽屉标题", "标题");
     expect(wrapper.emitted("copy")).toEqual([["抽屉标题", "标题"]]);
     const deleteButton = Array.from(document.body.querySelectorAll("button")).find((button) =>
       button.textContent?.includes("删除存档")

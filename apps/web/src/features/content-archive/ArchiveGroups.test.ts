@@ -120,10 +120,7 @@ it("creates and renames groups, moves only the explicit selection, and ungroups 
   expect(select.props("value")).toBe("group_new");
   await click(wrapper, "取消");
   await click(wrapper, "删除分组");
-  expect(mocks.confirm).toHaveBeenCalledWith(
-    expect.stringContaining("作品、媒体、翻译和截帧均保留"),
-    expect.any(Object)
-  );
+  expect(mocks.confirm).toHaveBeenCalledWith(expect.stringContaining("作品、媒体和截帧均保留"), expect.any(Object));
   expect(mocks.remove).toHaveBeenCalledWith("group_new", expect.any(AbortSignal));
   expect(wrapper.emitted("update:groupId")?.at(-1)).toEqual(["all"]);
   select = await destination(wrapper);

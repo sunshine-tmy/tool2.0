@@ -10,152 +10,249 @@
   <n-modal
     :show="opened"
     preset="card"
-    title="批量上传视频归档"
+    class="local-video-upload ui-v2"
+    style="width: min(1320px, calc(100vw - 32px))"
+    content-class="local-video-upload-content"
     data-tour="archive-upload-dialog"
     v-bind="guideDialogBinding('archive-upload', opened)"
-    style="width: min(1000px, 96vw)"
     :mask-closable="false"
+    aria-labelledby="local-video-upload-title"
     @update:show="close"
   >
-    <n-alert data-tour="archive-upload-requirements" type="info"
-      >每批最多 {{ LOCAL_ARCHIVE_UPLOAD_MAX_FILES }} 个视频；MP4 / MOV / WebM，单个最大 500 MiB、最长 2
-      小时，受主机配额限制。原文件不重新编码；部分编码的浏览器播放支持取决于设备。上传需 FFmpeg 媒体运行时。</n-alert
-    >
-    <div class="local-upload-surface" data-tour="archive-upload-files">
-      <label
-        class="file-upload-area"
-        data-upload-area
-        tabindex="0"
-        :aria-disabled="running || rows.length >= LOCAL_ARCHIVE_UPLOAD_MAX_FILES"
-        @keydown.enter.prevent="!running && rows.length < LOCAL_ARCHIVE_UPLOAD_MAX_FILES && fileInput?.click()"
-        @keydown.space.prevent="!running && rows.length < LOCAL_ARCHIVE_UPLOAD_MAX_FILES && fileInput?.click()"
-      >
-        <UploadCloud :size="28" aria-hidden="true" /><strong>点击选择视频，可多选</strong>
-        <span>MP4 / MOV / WebM · 最多 {{ LOCAL_ARCHIVE_UPLOAD_MAX_FILES }} 个 · 单个最大 500 MiB</span>
-        <input
-          ref="fileInput"
-          type="file"
-          hidden
-          multiple
-          :disabled="running || rows.length >= LOCAL_ARCHIVE_UPLOAD_MAX_FILES"
-          accept=".mp4,.mov,.webm"
-          aria-label="选择本地视频"
-          @change="choose"
-        />
-      </label>
-    </div>
-    <div class="upload-actions" data-tour="archive-upload-actions">
-      <n-button :disabled="running || rows.length >= LOCAL_ARCHIVE_UPLOAD_MAX_FILES" @click="fileInput?.click()"
-        >选择多个视频</n-button
-      >
-      <n-button type="primary" :disabled="running || !rows.some((row) => row.status === 'pending')" @click="start"
-        >开始批量归档</n-button
-      >
-      <n-button v-if="running" @click="stop">停止剩余上传</n-button>
-      <n-button :disabled="running || !rows.some(retryable)" @click="retry()">重试失败/已停止项</n-button>
-      <n-button
-        :disabled="running || !rows.length"
-        title="仅清空当前上传列表，不删除归档作品、表格批次或 TikTok 主页历史"
-        @click="clear"
-        >清空上传列表</n-button
-      >
-    </div>
-    <div class="upload-group" data-tour="archive-upload-group">
-      <label>归档分组</label>
-      <n-cascader
-        :to="true"
-        :menu-props="groupMenuProps"
-        :filter-menu-props="groupMenuProps"
-        :filter="filterArchiveGroups"
-        v-model:value="groupId"
-        :options="groupOptions"
-        :disabled="running"
-        filterable
-        clearable
-        placeholder="未分组（新视频）"
-        aria-label="上传视频归档分组"
-      />
-      <small>本轮新视频统一加入所选分组，重复视频保留原分组。可先在主页面新建或刷新分组，再回到此窗口选择。</small>
-    </div>
-    <n-alert v-if="error" type="error">{{ error }}</n-alert>
-    <div class="upload-summary" role="status">
-      <p>
-        已处理 {{ counts.completed + counts.failed }} / {{ rows.length }} 项 · 成功 {{ counts.completed }} · 失败
-        {{ counts.failed }} · 已停止 {{ counts.cancelled }} · 共 {{ formatBytes(totalBytes) }}
+    <template #header>
+      <div class="upload-heading">
+        <h2 id="local-video-upload-title">批量上传视频归档</h2>
+        <p>导入本地视频，统一设置分组，逐条保存为独立归档。</p>
+      </div>
+    </template>
+    <template #header-extra>
+      <n-button size="small" quaternary @click="requestGuideDirectory('archive-upload')">
+        <template #icon><CircleHelp :size="16" aria-hidden="true" /></template>新手引导
+      </n-button>
+    </template>
+    <section class="upload-summary" aria-label="批量归档进度">
+      <div class="upload-summary-heading">
+        <strong>{{ running ? "正在归档" : rows.length ? "上传概况" : "准备上传" }}</strong>
+        <span
+          >已处理 {{ counts.completed + counts.failed }} / {{ rows.length }} 项 · 共 {{ formatBytes(totalBytes) }}</span
+        >
+      </div>
+      <div class="upload-progress-line">
+        <n-progress type="line" :percentage="totalProgress" :show-indicator="false" aria-label="批量归档总进度" />
+        <span class="upload-percent">{{ totalProgress }}%</span>
+      </div>
+      <div class="upload-summary-counts" role="status" aria-live="polite">
+        <span class="is-success"
+          >成功 <b>{{ counts.completed }}</b></span
+        >
+        <span :class="{ 'is-error': counts.failed > 0 }"
+          >失败 <b>{{ counts.failed }}</b></span
+        >
+        <span
+          >已停止 <b>{{ counts.cancelled }}</b></span
+        >
+        <span
+          class="upload-current"
+          v-if="activeRow"
+          :title="`${activeRow.file.name} · ${labels[activeRow.status]} · ${activeRow.message}`"
+        >
+          当前第 {{ activeIndex + 1 }} 项：{{ activeRow.file.name }} · {{ labels[activeRow.status]
+          }}<template v-if="activeRow.status === 'waiting'"> · {{ activeRow.message }}</template>
+        </span>
+      </div>
+    </section>
+    <div class="upload-body" tabindex="0" role="region" aria-label="上传配置与文件队列">
+      <div class="upload-setup">
+        <div class="local-upload-surface" data-tour="archive-upload-files">
+          <label
+            class="file-upload-area"
+            data-upload-area
+            tabindex="0"
+            :aria-disabled="running || rows.length >= LOCAL_ARCHIVE_UPLOAD_MAX_FILES"
+            @keydown.enter.prevent="!running && rows.length < LOCAL_ARCHIVE_UPLOAD_MAX_FILES && fileInput?.click()"
+            @keydown.space.prevent="!running && rows.length < LOCAL_ARCHIVE_UPLOAD_MAX_FILES && fileInput?.click()"
+          >
+            <UploadCloud :size="28" aria-hidden="true" /><strong>点击选择视频，可多选</strong>
+            <span>MP4 / MOV / WebM · 最多 {{ LOCAL_ARCHIVE_UPLOAD_MAX_FILES }} 个 · 单个最大 500 MiB</span>
+            <input
+              ref="fileInput"
+              type="file"
+              hidden
+              multiple
+              :disabled="running || rows.length >= LOCAL_ARCHIVE_UPLOAD_MAX_FILES"
+              accept=".mp4,.mov,.webm"
+              aria-label="选择本地视频"
+              @change="choose"
+            />
+          </label>
+        </div>
+        <div class="upload-group" data-tour="archive-upload-group">
+          <label>归档分组</label>
+          <n-cascader
+            :to="true"
+            :menu-props="groupMenuProps"
+            :filter-menu-props="groupMenuProps"
+            :filter="filterArchiveGroups"
+            v-model:value="groupId"
+            :options="groupOptions"
+            :disabled="running"
+            filterable
+            clearable
+            placeholder="未分组（新视频）"
+            aria-label="上传视频归档分组"
+          />
+          <p>本轮新视频加入所选分组，重复视频保留原分组。可在主页面新建或刷新分组后重新选择。</p>
+        </div>
+      </div>
+      <p class="upload-requirements" data-tour="archive-upload-requirements">
+        每批最多 {{ LOCAL_ARCHIVE_UPLOAD_MAX_FILES }} 个视频，单个最长 2 小时，受主机配额限制。
+        原文件不重新编码；部分编码的浏览器播放支持取决于设备。上传需 FFmpeg 媒体运行时。
       </p>
-      <n-progress type="line" :percentage="totalProgress" aria-label="批量归档总进度" />
-      <p v-if="activeRow" class="upload-current" :title="activeRow.file.name">
-        当前第 {{ activeIndex + 1 }} / {{ rows.length }} 项：{{ activeRow.file.name }} · {{ labels[activeRow.status]
-        }}<span v-if="activeRow.status === 'waiting'"> · {{ activeRow.message }}</span>
-      </p>
-      <p>相同内容自动复用已有归档；失败项可单独重试。请保持页面打开，关闭或离开时会提示停止未完成上传。</p>
+      <n-alert v-if="error" type="error" class="upload-error">{{ error }}</n-alert>
+      <section class="local-upload-table" data-tour="archive-upload-queue" aria-label="上传队列">
+        <div class="upload-list-heading">
+          <h3>上传队列</h3>
+          <span>{{ rows.length }} 个视频</span>
+        </div>
+        <table v-if="rows.length">
+          <caption class="upload-visually-hidden">
+            待上传视频的归档标题、进度和结果操作
+          </caption>
+          <colgroup>
+            <col class="upload-file-col" />
+            <col class="upload-progress-col" />
+            <col />
+          </colgroup>
+          <thead>
+            <tr>
+              <th scope="col">视频与归档标题</th>
+              <th scope="col">上传进度</th>
+              <th scope="col">结果与操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in visibleRows" :key="row.id" :class="{ 'is-active': row.id === activeId }">
+              <td data-label="视频与归档标题">
+                <div class="upload-file-heading">
+                  <FileVideo :size="20" aria-hidden="true" />
+                  <div>
+                    <strong :title="row.file.name">{{ row.file.name }}</strong
+                    ><small>{{ formatBytes(row.file.size) }}</small>
+                  </div>
+                </div>
+                <p v-if="row.status === 'completed'" class="upload-saved-title" :title="row.title">{{ row.title }}</p>
+                <n-input
+                  v-else
+                  v-model:value="row.title"
+                  :disabled="running"
+                  :maxlength="500"
+                  placeholder="归档标题（默认文件名）"
+                  :aria-label="`${row.file.name} 的归档标题`"
+                />
+              </td>
+              <td data-label="上传进度">
+                <div class="upload-progress-line">
+                  <n-progress
+                    type="line"
+                    :percentage="row.progress"
+                    :show-indicator="false"
+                    :status="row.status === 'failed' ? 'error' : row.status === 'completed' ? 'success' : 'default'"
+                    :aria-label="`${row.file.name} 上传进度`"
+                  />
+                  <span class="upload-percent">{{ row.progress }}%</span>
+                </div>
+                <n-tag
+                  size="small"
+                  :bordered="false"
+                  :type="
+                    row.status === 'completed'
+                      ? 'success'
+                      : row.status === 'failed'
+                        ? 'error'
+                        : row.status === 'waiting' || row.status === 'cancelled'
+                          ? 'warning'
+                          : 'default'
+                  "
+                  >{{ labels[row.status] }}</n-tag
+                >
+              </td>
+              <td data-label="结果与操作">
+                <p class="upload-row-message">
+                  {{ row.message || (row.status === "pending" ? "准备就绪，等待开始归档" : labels[row.status]) }}
+                </p>
+                <div class="upload-row-actions">
+                  <n-button v-if="row.archiveId" size="small" secondary :disabled="running" @click="view(row.archiveId)"
+                    >查看归档</n-button
+                  >
+                  <n-button v-if="retryable(row)" size="small" secondary :disabled="running" @click="retry(row.id)"
+                    >重试此项</n-button
+                  >
+                  <n-button
+                    v-if="row.status !== 'completed'"
+                    size="small"
+                    quaternary
+                    :disabled="running"
+                    @click="remove(row.id)"
+                    >移除此项</n-button
+                  >
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="upload-empty">
+          <FileVideo :size="32" aria-hidden="true" /><strong>尚未添加视频</strong>
+          <p>点击上方上传区选择文件，每个视频将保存为独立归档。</p>
+        </div>
+      </section>
     </div>
-    <div class="local-upload-table" data-tour="archive-upload-queue">
-      <table>
-        <thead>
-          <tr>
-            <th>视频与标题</th>
-            <th>进度</th>
-            <th>结果与操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in visibleRows" :key="row.id">
-            <td>
-              <span :title="row.file.name">{{ row.file.name }}</span
-              ><small>{{ formatBytes(row.file.size) }}</small>
-              <n-input
-                v-model:value="row.title"
-                :disabled="running || row.status === 'completed'"
-                :maxlength="500"
-                placeholder="归档标题（默认文件名）"
-                :aria-label="`${row.file.name} 的归档标题`"
-              />
-            </td>
-            <td>
-              <n-progress
-                type="line"
-                :percentage="row.progress"
-                :status="row.status === 'failed' ? 'error' : 'default'"
-              />{{ labels[row.status] }}
-            </td>
-            <td>
-              <p>{{ row.message }}</p>
-              <n-button v-if="row.archiveId" size="small" :disabled="running" @click="view(row.archiveId)"
-                >查看归档</n-button
-              >
-              <n-button v-if="retryable(row)" size="small" :disabled="running" @click="retry(row.id)"
-                >重试此项</n-button
-              >
-              <n-button v-if="row.status !== 'completed'" size="small" :disabled="running" @click="remove(row.id)"
-                >移除此项</n-button
-              >
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <p v-if="!rows.length">请选择要归档的视频，每个文件会保存为独立归档。</p>
-    </div>
-    <n-pagination
-      v-if="rows.length > pageSize"
-      v-model:page="page"
-      :page-size="pageSize"
-      :item-count="rows.length"
-      :page-slot="5"
-      class="upload-pagination pagination-with-total"
-      aria-label="上传队列分页"
-      ><template #prefix>共 {{ rows.length }} 条</template></n-pagination
-    >
+    <template #action>
+      <div class="upload-footer">
+        <div class="upload-footer-top">
+          <p>相同内容自动复用已有归档，失败项可单独重试。</p>
+          <n-pagination
+            v-if="rows.length > pageSize"
+            v-model:page="page"
+            :page-size="pageSize"
+            :item-count="rows.length"
+            :page-slot="5"
+            class="upload-pagination pagination-with-total"
+            aria-label="上传队列分页"
+          >
+            <template #prefix>共 {{ rows.length }} 条</template>
+          </n-pagination>
+        </div>
+        <div class="upload-actions" data-tour="archive-upload-actions">
+          <div class="upload-secondary-actions">
+            <n-button :disabled="running || rows.length >= LOCAL_ARCHIVE_UPLOAD_MAX_FILES" @click="fileInput?.click()"
+              >选择多个视频</n-button
+            >
+            <n-button :disabled="running || !rows.some(retryable)" @click="retry()">重试失败/已停止项</n-button>
+            <n-button
+              :disabled="running || !rows.length"
+              title="仅清空当前上传列表，不删除归档作品、表格批次或 TikTok 主页历史"
+              @click="clear"
+              >清空上传列表</n-button
+            >
+          </div>
+          <n-button v-if="running" secondary @click="stop">停止剩余上传</n-button>
+          <n-button v-else type="primary" :disabled="!rows.some((row) => row.status === 'pending')" @click="start"
+            >开始批量归档</n-button
+          >
+        </div>
+        <p class="upload-leave-note">请保持页面打开，关闭或离开时会提示停止未完成上传；已归档内容保留。</p>
+      </div>
+    </template>
   </n-modal>
 </template>
 <script setup lang="ts">
-import { guideDialogBinding, useGuideDialog } from "../../shared/onboarding/contexts";
+import { guideDialogBinding, requestGuideDirectory, useGuideDialog } from "../../shared/onboarding/contexts";
 import { NCascader } from "naive-ui";
 import { archiveGroupTree, groupMenuProps, filterArchiveGroups } from "./archive-group-tree";
-import { UploadCloud } from "lucide-vue-next";
+import { CircleHelp, FileVideo, UploadCloud } from "lucide-vue-next";
 import { computed, markRaw, onScopeDispose, ref, watch } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
-import { NAlert, NButton, NInput, NModal, NPagination, NProgress, NSelect } from "naive-ui";
+import { NAlert, NButton, NInput, NModal, NPagination, NProgress, NTag } from "naive-ui";
 import {
   LOCAL_ARCHIVE_UPLOAD_MAX_BYTES,
   LOCAL_ARCHIVE_UPLOAD_MAX_FILES,
@@ -442,78 +539,343 @@ onBeforeRouteLeave(canLeave);
 useGuideDialog("archive-upload", opened, () => (running.value ? "上传仍在执行，请等待或停止后再学习本章。" : ""));
 </script>
 <style scoped>
-.local-upload-surface {
-  padding-top: 16px;
+:global(.local-video-upload.n-modal.n-card) {
+  --n-border-radius: var(--radius-panel, 16px) !important;
+  max-width: calc(100vw - 32px);
+  min-width: 0;
+  overflow: hidden;
 }
-.upload-actions {
+:global(.local-video-upload.n-modal.n-card > .n-card-header) {
+  align-items: flex-start;
+  gap: 12px;
+  padding: 24px 24px 20px;
+}
+:global(.local-video-upload .n-card-header__main) {
+  min-width: 0;
+}
+:global(.local-video-upload .n-card-header__extra) {
+  flex-shrink: 0;
+  margin-left: 0;
+}
+:global(.local-video-upload.n-modal.n-card > .n-card-content.local-video-upload-content) {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 24px;
+  overflow: hidden;
+}
+:global(.local-video-upload.n-modal.n-card > .n-card__action) {
+  flex-shrink: 0;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+  padding: 16px 24px;
+}
+.upload-heading h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+.upload-heading p,
+.upload-group p,
+.upload-requirements,
+.upload-footer p,
+.upload-empty p {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+.upload-heading p {
+  margin-top: 4px;
+  font-weight: 400;
+}
+.upload-summary {
+  flex-shrink: 0;
+  padding: 16px;
+  margin-bottom: 20px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface-subtle);
+}
+.upload-summary-heading,
+.upload-summary-counts,
+.upload-list-heading,
+.upload-footer-top,
+.upload-actions,
+.upload-secondary-actions,
+.upload-row-actions {
+  display: flex;
   align-items: center;
   gap: 12px;
 }
-.upload-group {
-  display: grid;
-  grid-template-columns: auto minmax(180px, 320px);
-  align-items: center;
-  gap: 8px 12px;
-  margin: 16px 0;
-}
-.upload-group small {
-  grid-column: 1 / -1;
-}
+.upload-summary-heading,
+.upload-list-heading,
+.upload-footer-top,
 .upload-actions {
-  margin: 16px 0;
+  justify-content: space-between;
 }
-.local-upload-table {
-  overflow: auto;
-  max-height: 55vh;
+.upload-summary-heading {
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
-.upload-summary {
-  margin: 16px 0;
-}
-.upload-summary p {
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-.upload-current {
+.upload-summary-heading strong {
+  font-size: 14px;
+  line-height: 22px;
   font-weight: 600;
 }
-.upload-pagination {
-  margin-top: 16px;
-  justify-content: flex-end;
+.upload-summary-heading > span,
+.upload-summary-counts,
+.upload-list-heading > span {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-text-secondary);
 }
-table {
-  width: 100%;
-  min-width: 650px;
-  border-collapse: collapse;
-  table-layout: fixed;
+.upload-summary-counts {
+  flex-wrap: wrap;
+  gap: 4px 16px;
 }
-th,
-td {
-  padding: 12px;
-  border-bottom: 1px solid var(--color-border);
-  text-align: left;
-  vertical-align: top;
+.upload-summary-counts > span:not(.upload-current) {
+  white-space: nowrap;
 }
-th:first-child {
-  width: 44%;
+.upload-summary-counts b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-th:nth-child(2) {
-  width: 23%;
+.upload-summary-counts .is-success {
+  color: var(--color-text);
 }
-td > span {
-  display: block;
+.upload-summary-counts .is-error {
+  color: var(--color-error);
+}
+.upload-current {
+  flex: 1 1 240px;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-small {
-  display: block;
-  color: var(--text-secondary, var(--color-text-secondary));
-  margin: 6px 0;
+.upload-progress-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
 }
-td p {
-  margin-top: 0;
+.upload-percent {
+  white-space: nowrap;
+  text-align: right;
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+.upload-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 0 4px 20px 0;
+}
+.upload-body:focus-visible {
+  outline: 2px solid var(--color-primary-500);
+  outline-offset: -2px;
+}
+.upload-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 24px;
+}
+.upload-group {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.upload-group > label {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.upload-requirements {
+  margin: 12px 0 24px;
+}
+.upload-error {
+  margin-bottom: 16px;
+}
+.upload-list-heading {
+  margin-bottom: 12px;
+}
+.upload-list-heading h3 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 14px;
+  line-height: 22px;
+}
+.upload-file-col {
+  width: 42%;
+}
+.upload-progress-col {
+  width: 24%;
+}
+th,
+td {
+  border-bottom: 1px solid var(--color-border);
+  padding: 16px 12px;
+  text-align: left;
+  vertical-align: middle;
+}
+th {
+  padding-top: 10px;
+  padding-bottom: 10px;
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+}
+tr.is-active {
+  background: var(--color-primary-50);
+}
+.upload-file-heading {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.upload-file-heading > svg {
+  flex-shrink: 0;
+  color: var(--color-primary-600);
+}
+.upload-file-heading > div {
+  min-width: 0;
+}
+.upload-file-heading strong,
+.upload-saved-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.upload-file-heading strong {
+  font-weight: 500;
+}
+.upload-file-heading small {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.upload-saved-title {
+  margin: 0 0 0 32px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+.upload-row-message {
+  margin: 0;
   overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+.upload-row-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.upload-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 32px 16px;
+  border: 1px dashed var(--color-border);
+  border-radius: 12px;
+  text-align: center;
+}
+.upload-empty > svg {
+  color: var(--color-primary-500);
+}
+.upload-empty strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+.upload-footer {
+  display: grid;
+  gap: 12px;
+}
+.upload-footer-top,
+.upload-actions,
+.upload-secondary-actions {
+  flex-wrap: wrap;
+}
+.upload-secondary-actions {
+  gap: 8px;
+}
+.upload-pagination {
+  margin-left: auto;
+}
+.upload-leave-note {
+  font-size: 13px;
+  line-height: 20px;
+}
+.upload-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  .upload-setup {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  table,
+  tbody,
+  tr,
+  td {
+    display: block;
+    width: auto;
+  }
+  thead,
+  colgroup {
+    display: none;
+  }
+  tr {
+    border-bottom: 1px solid var(--color-border);
+    padding: 16px 12px;
+  }
+  td {
+    border: 0;
+    padding: 0;
+  }
+  td + td {
+    margin-top: 12px;
+  }
+  td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 8px;
+    color: var(--color-text-secondary);
+    font-size: 12px;
+    line-height: 18px;
+  }
+}
+@media (max-width: 600px), (pointer: coarse) {
+  :global(.local-video-upload .n-button) {
+    min-height: 44px;
+  }
 }
 </style>

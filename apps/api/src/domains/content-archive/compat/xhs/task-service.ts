@@ -7,7 +7,6 @@ import type { TaskStore } from "../../../../tasks/task-store";
 import type { XhsAuthManager } from "../../providers/xiaohongshu/auth";
 import type { XhsArchiveStore } from "./store";
 import type { XhsRuntimeManager } from "../../providers/xiaohongshu/runtime";
-import type { ContentArchiveTranslationService } from "../../core/translation-service";
 import type { DouyinRuntimeManager } from "../../providers/douyin/douyin-runtime";
 import type { TikTokRuntime } from "../../providers/tiktok/runtime";
 import { ContentArchiveTaskService } from "../../core/task-service";
@@ -25,7 +24,7 @@ export class XhsArchiveTaskService {
     private readonly store: XhsArchiveStore,
     private readonly runtime: XhsRuntimeManager,
     private readonly auth: XhsAuthManager,
-    private readonly translation: Pick<ContentArchiveTranslationService, "enqueue" | "recoverInterrupted" | "shutdown">,
+    _legacyTranslation: unknown,
     taskStore: TaskStore,
     database: ToolboxDatabase,
     douyin?: DouyinRuntimeManager,
@@ -40,16 +39,11 @@ export class XhsArchiveTaskService {
         xhsProvider(config, remoteFetch, runtime, auth),
         ...(douyin ? [douyinProvider(douyin)] : []),
         ...(tiktok ? [tiktok] : [])
-      ],
-      afterCommit: (item) => {
-        // Web 两平台共用可选自动翻译；桌面仍由用户安装内容翻译能力，不阻断媒体归档成功。
-        if (!config.desktopManagedCapabilities) void translation.enqueue([item.id], false).catch(() => undefined);
-      }
+      ]
     });
   }
   async initialize() {
     await this.content.initialize();
-    await this.translation.recoverInterrupted();
   }
   async runtimeStatus() {
     return { ...(await this.runtime.refreshCapabilityStatus()), authenticated: await this.auth.isAuthenticated() };
@@ -67,11 +61,7 @@ export class XhsArchiveTaskService {
     return task ? legacyTask(task) : undefined;
   }
   async close() {
-    try {
-      await this.content.close();
-    } finally {
-      await this.translation.shutdown();
-    }
+    await this.content.close();
   }
 }
 

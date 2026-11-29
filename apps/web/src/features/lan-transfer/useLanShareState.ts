@@ -60,12 +60,19 @@ export function useLanShareState() {
 
   watch(
     selectedShareUrl,
-    async (url) => {
+    async (url, _previous, onCleanup) => {
+      let stale = false;
+      onCleanup(() => {
+        stale = true;
+      });
+      shareQrCode.value = "";
       // QR 码随选中地址变化异步生成；失败时清空旧图片，避免展示与链接不一致的二维码。
       try {
-        shareQrCode.value = await QRCode.toDataURL(url, { width: 180, margin: 1, errorCorrectionLevel: "M" });
+        if (!url) return;
+        const image = await QRCode.toDataURL(url, { width: 180, margin: 1, errorCorrectionLevel: "M" });
+        if (!stale) shareQrCode.value = image;
       } catch {
-        shareQrCode.value = "";
+        if (!stale) shareQrCode.value = "";
       }
     },
     { immediate: true }

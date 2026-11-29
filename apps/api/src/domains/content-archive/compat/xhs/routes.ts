@@ -27,8 +27,6 @@ import type { XhsAuthManager } from "../../providers/xiaohongshu/auth";
 import { registerXhsMediaRoutes } from "./media-routes";
 import type { XhsArchiveStore } from "./store";
 import { extractXhsUrl, type XhsArchiveTaskService } from "./task-service";
-import { registerXhsTranslationRoutes } from "./translation-routes";
-import type { ContentArchiveTranslationService } from "../../core/translation-service";
 import { ArchiveTaskError } from "../../core/provider";
 import { ContentArchiveStoreError } from "../../core/store";
 
@@ -36,22 +34,18 @@ export function registerLegacyXhsArchiveRoutes({
   app,
   store,
   service,
-  auth,
-  translation
+  auth
 }: {
   app: FastifyInstance;
   store: XhsArchiveStore;
   service: XhsArchiveTaskService;
   auth: XhsAuthManager;
-  translation: ContentArchiveTranslationService;
 }) {
   app.get(
     "/api/v1/tools/xhs-archive/runtime",
     { schema: { response: { 200: apiSuccessSchema(XhsRuntimeStatusSchema) } } },
     async () => ok(await service.runtimeStatus())
   );
-
-  registerXhsTranslationRoutes({ app, store, translation });
 
   app.post<{ Body: XhsArchiveCreateInput }>(
     "/api/v1/tools/xhs-archive/items",

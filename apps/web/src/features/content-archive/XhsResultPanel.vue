@@ -1,4 +1,4 @@
-<!-- 中文模块说明：小红书归档前端模块，负责列表、详情、媒体和翻译交互 -->
+<!-- 中文模块说明：小红书归档前端模块，负责列表、详情、媒体和原文交互 -->
 <template>
   <section class="workspace-panel result-panel">
     <div class="result-head">
@@ -13,9 +13,8 @@
         <n-button secondary @click="props.copyDescription">
           <template #icon><Copy :size="15" /></template>复制正文
         </n-button>
-        <n-button secondary @click="props.copyCurrent('zh')">复制中文</n-button>
-        <n-button secondary :disabled="!props.current.translation" @click="props.copyCurrent('en')">复制英文</n-button>
-        <n-button secondary @click="props.copyCurrent('both')">复制中英双语</n-button>
+        <n-button secondary @click="props.copyCurrent()">复制全文</n-button>
+
         <n-button
           v-if="props.current.platform !== 'local'"
           secondary
@@ -37,16 +36,6 @@
         >
           <template #icon><RefreshCw :size="15" /></template>重新获取
         </n-button>
-        <n-button secondary @click="props.translateCurrent">
-          <template #icon><Languages :size="15" /></template
-          >{{ props.current.translation?.status === "ready" ? "重新翻译" : "生成英文" }}
-        </n-button>
-        <n-button secondary :disabled="!canEditTranslation(props.current)" @click="props.editTranslation(props.current)"
-          >编辑英文</n-button
-        >
-        <n-button v-if="props.hasEdited(props.current)" secondary @click="props.resetTranslation(props.current)"
-          >恢复机器翻译</n-button
-        >
       </div>
     </div>
     <div class="result-detail-layout">
@@ -61,7 +50,7 @@
       />
       <div class="drawer-meta result-meta">
         <ArchiveFacts :item="props.current" :format-date="props.formatDate" />
-        <BilingualContent :item="props.current" @copy="(text, label) => emit('copy', text, label)" />
+        <ArchiveTextContent :item="props.current" @copy="(text, label) => emit('copy', text, label)" />
       </div>
     </div>
     <n-alert v-for="warning in props.current.warnings" :key="warning" type="warning" :bordered="false">{{
@@ -72,24 +61,20 @@
 
 <script setup lang="ts">
 import { NAlert, NButton, NTag } from "naive-ui";
-import { Copy, ExternalLink, Languages, PackageOpen, RefreshCw } from "lucide-vue-next";
+import { Copy, ExternalLink, PackageOpen, RefreshCw } from "lucide-vue-next";
 import type { ContentArchiveItem } from "@toolbox/shared";
 import ArchiveFacts from "./ArchiveFacts.vue";
-import { canEditTranslation } from "./presentation";
-import BilingualContent from "./BilingualContent.vue";
+
+import ArchiveTextContent from "./ArchiveTextContent.vue";
 import MediaGallery from "./MediaGallery.vue";
 
 const props = defineProps<{
   current: ContentArchiveItem;
   refreshing: boolean;
   copyDescription: () => void | Promise<void>;
-  copyCurrent: (language: "zh" | "en" | "both") => void | Promise<void>;
+  copyCurrent: () => void | Promise<void>;
   zipUrl: (id: string) => string;
   refreshItem: (id: string) => void | Promise<void>;
-  translateCurrent: () => void | Promise<void>;
-  editTranslation: (item: ContentArchiveItem) => void;
-  resetTranslation: (item: ContentArchiveItem) => void | Promise<void>;
-  hasEdited: (item: ContentArchiveItem) => boolean;
   formatDate: (value: string) => string;
 }>();
 

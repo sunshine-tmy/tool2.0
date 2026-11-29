@@ -29,6 +29,7 @@ import { ArchiveTaskError } from "./provider";
 import { ContentArchiveStoreError } from "./store";
 import { registerArchivePreviewRoutes } from "./media-preview-routes";
 import { registerArchiveArtifactRoutes } from "./artifact-routes";
+import { registerArchiveBatchExport } from "./batch-export";
 
 export function registerContentArchiveRoutes(
   app: FastifyInstance,
@@ -37,6 +38,7 @@ export function registerContentArchiveRoutes(
 ) {
   registerArchivePreviewRoutes(app, store, "media-archive");
   registerArchiveArtifactRoutes(app, store, "media-archive");
+  registerArchiveBatchExport(app, store);
   const failureResponses = {
     400: ApiFailureSchema,
     404: ApiFailureSchema,

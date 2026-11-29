@@ -344,8 +344,8 @@ describe("desktop application assembly", () => {
       componentProxyUrl: undefined
     });
   });
-  it("forwards the native macOS wake event to the managed backend", async () => {
-    Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+  it.each(["win32", "darwin"])("forwards the native %s wake event to the managed backend", async (platform) => {
+    Object.defineProperty(process, "platform", { value: platform, configurable: true });
     await application().boot();
     const resume = mock.powerMonitorOn.mock.calls.find(([event]) => event === "resume")?.[1] as
       (() => void) | undefined;

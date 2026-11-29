@@ -2,11 +2,12 @@
 import { Type } from "@sinclair/typebox";
 import {
   ContentArchiveItemSchema,
+  ArchiveBatchDownloadReadySchema,
+  ArchiveBatchDownloadPreviewSchema,
   LocalArchiveUploadResultSchema,
   ContentArchiveListResponseSchema,
   ContentArchiveTaskSchema,
   ContentArchivePublicationSchema,
-  ContentTranslationTaskSchema,
   DouyinRuntimeStatusSchema,
   TikTokRuntimeStatusSchema,
   ArchiveImportPreviewSchema,
@@ -18,15 +19,11 @@ import {
   type ArchiveGroupAssignment,
   type ArchiveImportCreate,
   XhsArchiveRemovalSchema,
-  XhsArchiveTranslationResultSchema,
   XhsAuthSessionSchema,
   XhsRuntimeStatusSchema,
-  XhsTranslationRuntimeStatusSchema,
-  XhsTranslationSubmissionSchema,
   type ContentArchiveCreateInput,
+  type ArchiveMediaRotationInput,
   type ContentArchiveListQuery,
-  type ContentTranslationBatchInput,
-  type ContentTranslationEditInput,
   TikTokProfileJobSchema,
   TikTokProfileListSchema,
   TikTokProfilePageSchema,
@@ -163,7 +160,12 @@ export const archiveGroupApi = {
     withApiError(
       () =>
         id
-          ? httpClient.patch(`${base}/groups/${encodeURIComponent(id)}`, ArchiveGroupSchema, { name, parentId }, { signal })
+          ? httpClient.patch(
+              `${base}/groups/${encodeURIComponent(id)}`,
+              ArchiveGroupSchema,
+              { name, parentId },
+              { signal }
+            )
           : httpClient.post(`${base}/groups`, ArchiveGroupSchema, { name, parentId }, { signal }),
       "保存分组失败"
     ),
@@ -230,6 +232,38 @@ export const archiveImportResultUrl = (id: string) =>
 
 // 每个请求显式传递 signal，让页面/弹窗卸载能中止真实传输，而不只是忽略返回值。
 export const contentArchiveApi = {
+  previewBatchDownload: (itemIds: string[], signal?: AbortSignal) =>
+    withApiError(
+      () =>
+        httpClient.post(`${base}/batch-downloads/preview`, ArchiveBatchDownloadPreviewSchema, { itemIds }, { signal }),
+      "读取下载预览失败"
+    ),
+  prepareBatchDownload: (
+    itemIds: string[],
+    signal?: AbortSignal,
+    options?: { onlyVideos: boolean; snapshot: string }
+  ) =>
+    withApiError(
+      () =>
+        httpClient.post(
+          `${base}/batch-downloads`,
+          ArchiveBatchDownloadReadySchema,
+          { itemIds, ...options },
+          { signal }
+        ),
+      "准备批量下载失败"
+    ),
+  rotateMedia: (id: string, mediaId: string, input: ArchiveMediaRotationInput, signal?: AbortSignal) =>
+    withApiError(
+      () =>
+        httpClient.post(
+          `${itemPath(id)}/media/${encodeURIComponent(mediaId)}/rotate`,
+          ContentArchiveItemSchema,
+          input,
+          { signal, timeout: 30 * 60 * 1000 }
+        ),
+      "旋转归档素材失败"
+    ),
   create: (payload: ContentArchiveCreateInput, signal?: AbortSignal) =>
     withApiError(
       () => httpClient.post(`${base}/items`, ContentArchiveTaskSchema, payload, { signal }),
@@ -313,38 +347,6 @@ export const contentArchiveApi = {
     withApiError(
       () => httpClient.get(`/tools/xhs-archive/auth/${encodeURIComponent(id)}`, XhsAuthSessionSchema, { signal }),
       "读取登录状态失败"
-    ),
-  translationRuntime: (signal?: AbortSignal) =>
-    withApiError(
-      () => httpClient.get(`${base}/translation/runtime`, XhsTranslationRuntimeStatusSchema, { signal }),
-      "读取翻译环境失败"
-    ),
-  translate: (id: string, force = false, signal?: AbortSignal) =>
-    withApiError(
-      () => httpClient.post(`${itemPath(id)}/translation`, XhsTranslationSubmissionSchema, { force }, { signal }),
-      "创建翻译任务失败"
-    ),
-  translationTask: (id: string, signal?: AbortSignal) =>
-    withApiError(
-      () =>
-        httpClient.get(`${base}/translation/tasks/${encodeURIComponent(id)}`, ContentTranslationTaskSchema, { signal }),
-      "读取翻译进度失败"
-    ),
-  translateBatch: (payload: ContentTranslationBatchInput, signal?: AbortSignal) =>
-    withApiError(
-      () => httpClient.post(`${base}/translation/batches`, XhsTranslationSubmissionSchema, payload, { signal }),
-      "创建批量翻译任务失败"
-    ),
-  editTranslation: (id: string, payload: ContentTranslationEditInput, signal?: AbortSignal) =>
-    withApiError(
-      () => httpClient.patch(`${itemPath(id)}/translation`, XhsArchiveTranslationResultSchema, payload, { signal }),
-      "保存英文修订失败"
-    ),
-  resetTranslation: (id: string, signal?: AbortSignal) =>
-    withApiError(
-      () =>
-        httpClient.post(`${itemPath(id)}/translation/reset`, XhsArchiveTranslationResultSchema, undefined, { signal }),
-      "恢复机器翻译失败"
     )
 };
 

@@ -15,9 +15,7 @@ import { XhsRuntimeManager } from "./providers/xiaohongshu/runtime";
 import { XhsArchiveStore } from "./compat/xhs/store";
 import { XhsArchiveTaskService } from "./compat/xhs/task-service";
 import { registerLegacyXhsArchiveRoutes } from "./compat/xhs/routes";
-import { XhsTranslationRuntime } from "./core/translation-runtime";
-import { ContentArchiveTranslationService } from "./core/translation-service";
-import { registerArchiveTranslationRoutes } from "./core/translation-routes";
+import type { XhsTranslationRuntime } from "./core/translation-runtime";
 import type { ComponentManager } from "../../modules/components/component-manager";
 import type { DouyinRuntimeManager } from "./providers/douyin/douyin-runtime";
 import type { TikTokRuntime } from "./providers/tiktok/runtime";
@@ -36,6 +34,7 @@ import { VideoEditError, runMediaProcess } from "./video-edit/renderer";
 import { resolveRifeRuntime } from "./video-edit/interpolation-runtime";
 import { LocalVideoArchiveUploads, registerLocalVideoUploadRoutes } from "./core/local-upload";
 import { ArchiveDownloadGateway } from "./core/download-gateway";
+import { registerMediaRotation } from "./core/media-rotation";
 
 export async function registerXhsArchiveRoutes(options: {
   app: FastifyInstance;
@@ -58,15 +57,13 @@ export async function registerXhsArchiveRoutes(options: {
   const store = options.store ?? new XhsArchiveStore(config, database, fileMetadata);
   const runtime = options.runtime ?? new XhsRuntimeManager(config, options.components);
   const auth = options.auth ?? new XhsAuthManager(config, options.components);
-  const translationRuntime = options.translationRuntime ?? new XhsTranslationRuntime(config, options.components);
-  const translation = new ContentArchiveTranslationService(config, store.content, translationRuntime, taskStore);
   const service = new XhsArchiveTaskService(
     config,
     remoteFetch,
     store,
     runtime,
     auth,
-    translation,
+    undefined,
     taskStore,
     database,
     options.douyinRuntime,
@@ -132,6 +129,7 @@ export async function registerXhsArchiveRoutes(options: {
   projects.tools = () => videoEdits.mediaTools();
   videoEdits.initialize();
   registerVideoEditRoutes(app, videoEdits, projects.combined);
+  registerMediaRotation(app, store.content, config, () => videoEdits.mediaTools());
   const projectUploads = new LocalVideoArchiveUploads({
     config: projects.config,
     store: projects.assets,
@@ -221,9 +219,8 @@ export async function registerXhsArchiveRoutes(options: {
   });
   registerArchiveGroupRoutes(app, store.content.groups);
   registerContentArchiveRoutes(app, projects.combined, service.content);
-  registerArchiveTranslationRoutes(app, store.content, translation, "media-archive");
 
-  registerLegacyXhsArchiveRoutes({ app, store, service, auth, translation });
+  registerLegacyXhsArchiveRoutes({ app, store, service, auth });
 
   app.addHook("onClose", async () => {
     await localUploads.close();

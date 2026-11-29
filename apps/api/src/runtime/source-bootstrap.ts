@@ -13,7 +13,6 @@ export const sourceComponentIds = [
   "chatterbox",
   "xhs-browser",
   "xhs-archive",
-  "xhs-translation",
   "douyin-archive",
   "video-ai"
 ] as const;

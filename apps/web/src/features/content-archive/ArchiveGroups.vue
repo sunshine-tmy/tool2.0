@@ -303,7 +303,7 @@ async function remove() {
   if (
     busy.value ||
     !group ||
-    !(await confirm(`删除“${group.name}”及其子分组后，其中的作品将变为未分组；作品、媒体、翻译和截帧均保留。`, {
+    !(await confirm(`删除“${group.name}”及其子分组后，其中的作品将变为未分组；作品、媒体和截帧均保留。`, {
       title: "删除分组",
       positiveText: "删除分组"
     }))

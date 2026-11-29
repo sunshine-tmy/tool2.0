@@ -55,7 +55,6 @@ export class DiagnosticsService {
       "chatterbox-task",
       "chatterbox-item",
       "chatterbox-batch",
-      "translation",
       "upload-session"
     ].some((kind) =>
       this.database

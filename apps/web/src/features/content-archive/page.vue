@@ -1,4 +1,4 @@
-<!-- 中文模块说明：小红书归档前端模块，负责列表、详情、媒体和翻译交互 -->
+<!-- 中文模块说明：小红书归档前端模块，负责列表、详情、媒体和原文交互 -->
 <template>
   <ToolLayout>
     <section class="main-column xhs-main v2-tool-page" data-tour="archive-page">
@@ -19,21 +19,6 @@
           刷新抖音状态
         </n-button>
       </div>
-
-      <n-alert
-        v-if="desktopMode && translationRuntime?.status !== 'ready'"
-        type="info"
-        :bordered="false"
-        class="capability-note"
-      >
-        <template #header>翻译能力{{ translationRuntime?.status === "failed" ? "需要修复" : "尚未就绪" }}</template>
-        <div class="capability-alert-content">
-          <span>{{ translationRuntime?.message || "正在读取翻译能力状态。已保存的中文归档仍可正常浏览。" }}</span>
-          <n-button size="small" secondary :disabled="translationRuntimeLoading" @click="openCapabilitySettings">
-            前往设置
-          </n-button>
-        </div>
-      </n-alert>
 
       <ArchiveTaskPanel
         ref="fetchPanel"
@@ -81,10 +66,6 @@
         :copy-current="copyCurrent"
         :zip-url="zipUrl"
         :refresh-item="refreshItem"
-        :translate-current="translateCurrent"
-        :edit-translation="editTranslation"
-        :reset-translation="resetTranslation"
-        :has-edited="hasEdited"
         :format-date="formatDate"
         @frame-saved="onFrameSaved"
         @media-updated="onMediaUpdated"
@@ -104,13 +85,14 @@
         :archives="archives"
         :list-loading="listLoading"
         :selected-ids="selectedArchiveIds"
+        :download-busy="downloadBusy"
         :groups="archiveGroups"
         :publication-busy-ids="publicationBusyIds"
         @search="loadArchives"
         @set-publication="setPublication"
         @refresh="loadArchives"
         @remove-selected="removeSelected"
-        @translate-selected="translateSelected"
+        @download-selected="downloadSelected"
         @open-detail="openDetail"
         @toggle-selection="toggleArchiveSelection"
         @toggle-select-all="toggleSelectAllArchives"
@@ -126,6 +108,7 @@
           />
         </template>
       </ArchiveListPanel>
+      <ArchiveBatchDownload v-if="downloadBusy" v-model:show="downloadBusy" :item-ids="downloadIds" />
       <ArchiveImageBatchEditor
         ref="imageBatchEditor"
         :tutorial-items="
@@ -145,10 +128,6 @@
         :publication-busy="Boolean(detail && publicationBusyIds.includes(detail.id))"
         :format-date="formatDate"
         :remove-item="removeItem"
-        :translate-detail="translateDetail"
-        :edit-translation="editTranslation"
-        :reset-translation="resetTranslation"
-        :has-edited="hasEdited"
         :zip-url="zipUrl"
         @frame-saved="onFrameSaved"
         @media-updated="onMediaUpdated"
@@ -159,20 +138,14 @@
         @set-publication="setPublication"
         @refresh-publication="loadDetailPublication"
       />
-      <TranslationEditModal
-        ref="translationEditor"
-        v-model:show="editOpen"
-        :item="editTarget"
-        @save="saveTranslation"
-      />
     </section>
   </ToolLayout>
 </template>
 
 <script setup lang="ts">
+import { NAlert, NButton, useMessage } from "naive-ui";
 import { formatBytesThroughGb as formatBytes } from "../../shared/utils/format-bytes";
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { NAlert, NButton, useMessage } from "naive-ui";
 import { isNavigationFailure, NavigationFailureType, useRouter } from "vue-router";
 import {
   identifyArchiveLink,
@@ -180,10 +153,8 @@ import {
   type ContentArchiveItem,
   type ArchiveGroup,
   type ContentArchiveTask,
-  type ContentTranslationEditInput,
   type DouyinRuntimeStatus,
-  type XhsRuntimeStatus,
-  type XhsTranslationRuntimeStatus
+  type XhsRuntimeStatus
 } from "@toolbox/shared";
 import ToolLayout from "../../shell/ToolLayout.vue";
 import { registerGuideContext } from "../../shared/onboarding/contexts";
@@ -196,28 +167,26 @@ import TikTokProfileImport from "./TikTokProfileImport.vue";
 import ArchiveGroups from "./ArchiveGroups.vue";
 import XhsDetailDrawer from "./XhsDetailDrawer.vue";
 import XhsResultPanel from "./XhsResultPanel.vue";
-import TranslationEditModal from "./TranslationEditModal.vue";
+
 import { useConfirmDialog } from "../../shared/composables/useConfirmDialog";
 import { useRequestScope } from "../../shared/composables/useRequestScope";
 import { useTaskEvents } from "../../shared/composables/useTaskEvents";
 import { copyTextToClipboard } from "../../shared/utils/clipboard";
 import { formatApiError, isApiErrorCancelled } from "../../shared/http/http";
 import { contentArchiveApi, contentArchiveZipUrl } from "./content-api";
-import { archiveDisplayTitle, archiveDisplayText, archiveClipboardText, canEditTranslation } from "./presentation";
+import { archiveDisplayTitle, archiveDisplayText, archiveClipboardText } from "./presentation";
 import { useArchiveCollection } from "./useArchiveCollection";
 import { formatArchiveDate } from "./format-date";
 
 const loadImageBatchEditor = () => import("./ArchiveImageBatchEditor.vue");
 const ArchiveImageBatchEditor = defineAsyncComponent(loadImageBatchEditor);
+const ArchiveBatchDownload = defineAsyncComponent(() => import("./ArchiveBatchDownload.vue"));
 const message = useMessage();
 const profileImport = ref<InstanceType<typeof TikTokProfileImport>>();
 const imageBatchEditor = ref<InstanceType<typeof ArchiveImageBatchEditor>>();
 const fetchPanel = ref<InstanceType<typeof ArchiveTaskPanel>>();
 const router = useRouter();
 const confirm = useConfirmDialog();
-const desktopMode = computed(() => Boolean(window.toolboxDesktop));
-const translationRuntime = ref<XhsTranslationRuntimeStatus>();
-const translationRuntimeLoading = ref(false);
 const xhsRuntime = ref<XhsRuntimeStatus>();
 const douyinRuntime = ref<DouyinRuntimeStatus>();
 const douyinRuntimeLoading = ref(false);
@@ -230,14 +199,14 @@ const streamedTaskId = computed(() =>
   task.value && !["completed", "failed"].includes(task.value.status) ? task.value.id : undefined
 );
 const requestScope = useRequestScope();
+const downloadBusy = ref(false);
+const downloadIds = ref<string[]>([]);
+function downloadSelected() {
+  if (downloadBusy.value || !selectedArchiveIds.value.length) return;
+  downloadIds.value = [...selectedArchiveIds.value];
+  downloadBusy.value = true;
+}
 const taskEvents = useTaskEvents(streamedTaskId, { signal: requestScope.signal });
-const translationTarget = ref<{ taskId: string; itemId?: string; updateCurrent: boolean }>();
-const translationEvents = useTaskEvents(
-  computed(() => translationTarget.value?.taskId),
-  {
-    signal: requestScope.signal
-  }
-);
 const collection = useArchiveCollection(
   (error) => message.error(formatApiError(error, "读取存档失败")),
   router.currentRoute?.value.query
@@ -327,9 +296,6 @@ async function openVideoEditor(
 }
 const refreshing = ref(false);
 const authWaiting = ref(false);
-const editOpen = ref(false);
-const editTarget = ref<ContentArchiveItem>();
-const translationEditor = ref<InstanceType<typeof TranslationEditModal>>();
 const guideDetailId = () =>
   (drawerOpen.value ? detail.value?.id : undefined) ??
   archives.value.items.find((entry) => selectedArchiveIds.value.includes(entry.id))?.id ??
@@ -349,33 +315,6 @@ registerGuideContext("archive-detail", {
     };
   }
 });
-const guideTranslationId = () => {
-  if (editOpen.value && editTarget.value && canEditTranslation(editTarget.value)) return editTarget.value.id;
-  if (detail.value && canEditTranslation(detail.value)) return detail.value.id;
-  const candidates = archives.value.items.filter(
-    (entry) => entry.translation && ["ready", "stale"].includes(entry.translation.status)
-  );
-  return candidates.find((entry) => selectedArchiveIds.value.includes(entry.id))?.id ?? candidates[0]?.id;
-};
-registerGuideContext("archive-translation", {
-  available: () => (guideTranslationId() ? "" : "需要至少一条已有可编辑英文译文的归档；教程不会生成翻译。"),
-  enter: async (signal) => {
-    const previous = { open: editOpen.value, target: editTarget.value };
-    const id = guideTranslationId()!;
-    const target =
-      editOpen.value && editTarget.value?.id === id ? editTarget.value : await contentArchiveApi.detail(id, signal);
-    if (signal.aborted) return () => undefined;
-    if (!canEditTranslation(target)) throw new Error("该作品的英文译文尚不可编辑");
-    const restoreDraft = translationEditor.value?.captureGuideDraft();
-    editTarget.value = target;
-    editOpen.value = true;
-    return () => {
-      editOpen.value = previous.open;
-      editTarget.value = previous.target;
-      restoreDraft?.();
-    };
-  }
-});
 // CSS 自行响应窗口变化，避免非响应式 innerWidth 把移动端的 100% 宽度永久保留到桌面窗口。
 const detailWidth = "min(1040px, calc(100vw - 32px))";
 let disposed = false;
@@ -388,15 +327,6 @@ watch(taskEvents.task, (event) => {
 });
 
 watch(taskEvents.error, (error) => {
-  if (error && !isApiErrorCancelled(error)) message.warning(formatApiError(error));
-});
-
-watch(translationEvents.task, (event) => {
-  // 翻译任务只在进入终态时读取详情，减少轮询并确保正文与译文同时刷新。
-  if (event && (event.status === "completed" || event.status === "failed")) void finishTranslation(event.id);
-});
-
-watch(translationEvents.error, (error) => {
   if (error && !isApiErrorCancelled(error)) message.warning(formatApiError(error));
 });
 
@@ -537,9 +467,6 @@ async function syncArchiveTask(taskId: string) {
     const result = await contentArchiveApi.detail(next.archiveId, requestScope.signal);
     if (disposed || revision !== taskSyncRevision || task.value?.id !== taskId) return;
     current.value = result;
-    if (current.value.translation?.taskId && current.value.translation.status !== "ready") {
-      trackTranslation(current.value.translation.taskId, current.value.id, true);
-    }
     message.success(next.message);
     await loadArchives();
   } catch (error) {
@@ -570,10 +497,7 @@ async function loginAndRetry() {
   }
 }
 async function openDetail(id: string) {
-  const item = await collection.openDetail(id);
-  if (item?.translation?.taskId && !["ready", "stale", "failed"].includes(item.translation.status)) {
-    trackTranslation(item.translation.taskId, item.id, false);
-  }
+  await collection.openDetail(id);
 }
 async function onFrameSaved(updated: ContentArchiveItem) {
   collection.updateItem(updated);
@@ -584,145 +508,6 @@ async function onMediaUpdated(updated: ContentArchiveItem) {
   collection.updateItem(updated);
   await loadArchives();
   message.success("归档媒体已更新");
-}
-async function translateCurrent() {
-  if (!(await requireTranslationCapability())) return;
-  if (!current.value) return;
-  try {
-    const item = current.value;
-    const task = await contentArchiveApi.translate(item.id, item.translation?.status === "ready", requestScope.signal);
-    if (disposed) return;
-    if ("id" in task) trackTranslation(task.id, item.id, true);
-  } catch (error) {
-    if (!isApiErrorCancelled(error)) message.error(formatApiError(error, "创建翻译任务失败"));
-  }
-}
-async function translateDetail() {
-  if (!(await requireTranslationCapability())) return;
-  if (!detail.value) return;
-  try {
-    const item = detail.value;
-    const task = await contentArchiveApi.translate(item.id, item.translation?.status === "ready", requestScope.signal);
-    if (disposed) return;
-    if ("id" in task) trackTranslation(task.id, item.id, false);
-  } catch (error) {
-    if (!isApiErrorCancelled(error)) message.error(formatApiError(error, "创建翻译任务失败"));
-  }
-}
-function editTranslation(item: ContentArchiveItem) {
-  if (!canEditTranslation(item)) return;
-  editTarget.value = item;
-  editOpen.value = true;
-}
-function hasEdited(item: ContentArchiveItem) {
-  const translation = item.translation;
-  return Boolean(
-    translation &&
-    (translation.title.edited?.trim() ||
-      translation.description?.edited?.trim() ||
-      translation.topics.some((topic) => topic.edited?.trim()))
-  );
-}
-async function resetTranslation(item: ContentArchiveItem) {
-  const accepted = await confirm("将清除这条存档的英文人工修订并恢复机器翻译。", {
-    title: "恢复机器翻译",
-    positiveText: "确认恢复"
-  });
-  if (!accepted) return;
-  try {
-    await contentArchiveApi.resetTranslation(item.id, requestScope.signal);
-    const updated = await contentArchiveApi.detail(item.id, requestScope.signal);
-    if (current.value?.id === item.id) current.value = updated;
-    if (detail.value?.id === item.id) detail.value = updated;
-    message.success("已恢复机器翻译");
-  } catch (error) {
-    if (!isApiErrorCancelled(error)) message.error(formatApiError(error, "恢复机器翻译失败"));
-  }
-}
-async function saveTranslation(payload: ContentTranslationEditInput) {
-  const target = editTarget.value;
-  if (!target) return;
-  try {
-    await contentArchiveApi.editTranslation(target.id, payload, requestScope.signal);
-    const refreshed = await contentArchiveApi.detail(target.id, requestScope.signal);
-    if (disposed || editTarget.value !== target) return;
-    editTarget.value = refreshed;
-    if (current.value?.id === refreshed.id) current.value = refreshed;
-    if (detail.value?.id === refreshed.id) detail.value = refreshed;
-    editOpen.value = false;
-    message.success("英文修订已保存");
-  } catch (error) {
-    if (!isApiErrorCancelled(error)) message.error(formatApiError(error, "保存英文修订失败"));
-  }
-}
-async function translateSelected() {
-  if (!(await requireTranslationCapability())) return;
-  try {
-    const task = selectedArchiveIds.value.length
-      ? await contentArchiveApi.translateBatch(
-          { mode: "selected", itemIds: [...selectedArchiveIds.value] },
-          requestScope.signal
-        )
-      : await contentArchiveApi.translateBatch(
-          { mode: "missing-or-stale", filter: collection.filter() },
-          requestScope.signal
-        );
-    if ("id" in task) trackTranslation(task.id, undefined, false);
-    await loadArchives();
-  } catch (error) {
-    if (!isApiErrorCancelled(error)) message.error(formatApiError(error, "创建批量翻译任务失败"));
-  }
-}
-async function requireTranslationCapability() {
-  if (!desktopMode.value) return true;
-  if (translationRuntime.value?.status === "ready") return true;
-  if (translationRuntimeLoading.value) {
-    message.info("正在检查翻译能力，请稍后重试");
-    return false;
-  }
-  await openCapabilitySettings();
-  return false;
-}
-async function openCapabilitySettings() {
-  await router.push("/settings");
-}
-function trackTranslation(taskId: string, itemId?: string, updateCurrent = false) {
-  translationTarget.value = { taskId, itemId, updateCurrent };
-}
-
-async function finishTranslation(taskId: string) {
-  const target = translationTarget.value;
-  if (!target || target.taskId !== taskId) return;
-  try {
-    // 翻译终态后按目标 item 刷新当前抽屉和列表，失败时保留原文并展示可重试错误。
-    const state = await contentArchiveApi.translationTask(taskId, requestScope.signal);
-    if (disposed || translationTarget.value !== target) return;
-    if (state.status === "failed") {
-      if (target.itemId) {
-        const updated = await contentArchiveApi.detail(target.itemId, requestScope.signal).catch(() => undefined);
-        if (disposed || translationTarget.value !== target) return;
-        if (updated) {
-          if (target.updateCurrent && current.value?.id === target.itemId) current.value = updated;
-          if (detail.value?.id === target.itemId) detail.value = updated;
-        }
-      }
-      await loadArchives().catch(() => undefined);
-      message.error(state.error || state.message);
-      return;
-    }
-    if (target.itemId) {
-      const updated = await contentArchiveApi.detail(target.itemId, requestScope.signal);
-      if (disposed || translationTarget.value !== target) return;
-      if (target.updateCurrent && current.value?.id === target.itemId) current.value = updated;
-      if (detail.value?.id === target.itemId) detail.value = updated;
-    }
-    message.success("英文翻译已完成");
-    await loadArchives();
-  } catch (error) {
-    if (!disposed && !isApiErrorCancelled(error)) message.error(formatApiError(error, "读取翻译进度失败"));
-  } finally {
-    if (translationTarget.value?.taskId === taskId) translationTarget.value = undefined;
-  }
 }
 async function removeItem() {
   if (!detail.value) return;
@@ -801,12 +586,12 @@ async function copyContent(text: string, label: string) {
     message.error(`复制${label}失败，请检查浏览器剪贴板权限后重试`);
   }
 }
-async function copyCurrent(language: "zh" | "en" | "both") {
+async function copyCurrent() {
   if (!current.value) return;
-  await copyItem(current.value, language);
+  await copyItem(current.value);
 }
-async function copyItem(item: ContentArchiveItem, language: "zh" | "en" | "both") {
-  await copyTextToClipboard(archiveClipboardText(item, language));
+async function copyItem(item: ContentArchiveItem) {
+  await copyTextToClipboard(archiveClipboardText(item));
   message.success("内容已复制");
 }
 const zipUrl = contentArchiveZipUrl;
@@ -840,20 +625,6 @@ onMounted(() => {
       if (!disposed && !isApiErrorCancelled(error)) message.warning(formatApiError(error, "读取小红书环境失败"));
     });
   void refreshDouyinRuntime();
-  if (desktopMode.value) {
-    translationRuntimeLoading.value = true;
-    void contentArchiveApi
-      .translationRuntime(requestScope.signal)
-      .then((status) => {
-        if (!disposed) translationRuntime.value = status;
-      })
-      .catch((error) => {
-        if (!disposed && !isApiErrorCancelled(error)) message.warning(formatApiError(error, "读取翻译能力状态失败"));
-      })
-      .finally(() => {
-        if (!disposed) translationRuntimeLoading.value = false;
-      });
-  }
   window.addEventListener("paste", handlePagePaste);
 });
 onBeforeUnmount(() => {

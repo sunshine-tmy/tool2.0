@@ -1,4 +1,4 @@
-<!-- 中文模块说明：小红书归档前端模块，负责列表、详情、媒体和翻译交互 -->
+<!-- 中文模块说明：小红书归档前端模块，负责列表、详情、媒体和原文交互 -->
 <template>
   <section class="workspace-panel archive-panel" data-tour="archive-list">
     <div v-if="$slots.groups" class="archive-groups-row"><slot name="groups" /></div>
@@ -55,6 +55,16 @@
         </p>
       </div>
       <div class="archive-batch-actions" role="group" aria-label="归档批量操作">
+        <n-button
+          v-if="selectedIds.length"
+          size="small"
+          secondary
+          :loading="downloadBusy"
+          :disabled="downloadBusy"
+          @click="$emit('downloadSelected')"
+        >
+          <template #icon><Download :size="15" /></template>下载所选 {{ selectedIds.length }} 条
+        </n-button>
         <n-button v-if="selectedImageCount" size="small" secondary @click="$emit('editImages', 'watermark')">
           图文加水印 {{ selectedImageCount }} 条
         </n-button>
@@ -67,15 +77,7 @@
         <n-button v-if="selectedIds.length" size="small" quaternary @click="$emit('toggleSelectAll', false)">
           取消选择
         </n-button>
-        <n-button
-          size="small"
-          secondary
-          :title="selectedIds.length ? '翻译选中的归档作品' : '仅补全当前筛选范围内未翻译或已过期内容，每批最多 100 条'"
-          @click="$emit('translateSelected')"
-        >
-          <template #icon><Languages :size="15" /></template>
-          {{ selectedIds.length ? `翻译所选 ${selectedIds.length} 条` : "补全未翻译内容" }}
-        </n-button>
+
         <n-button v-if="selectedIds.length" size="small" type="error" secondary @click="$emit('removeSelected')">
           删除所选 {{ selectedIds.length }}
         </n-button>
@@ -181,10 +183,11 @@
 </template>
 
 <script setup lang="ts">
+import { NButton, NCheckbox, NEmpty, NInput, NPagination, NSelect, NSpin } from "naive-ui";
 import { formatBytesThroughGb as formatBytes } from "../../shared/utils/format-bytes";
 import { computed, ref } from "vue";
-import { NButton, NCheckbox, NEmpty, NInput, NPagination, NSelect, NSpin } from "naive-ui";
-import { BadgeCheck, FileImage, Languages, LayoutGrid, List, Play, RefreshCw, Search, Sparkles } from "lucide-vue-next";
+
+import { BadgeCheck, Download, FileImage, LayoutGrid, List, Play, RefreshCw, Search, Sparkles } from "lucide-vue-next";
 import type { ContentArchiveListResponse, ContentArchiveListQuery, ArchiveGroup } from "@toolbox/shared";
 import { CONTENT_ARCHIVE_PAGE_SIZES } from "@toolbox/shared/archive";
 import { resolveBackendUrl } from "../../shared/config/runtime";
@@ -197,13 +200,14 @@ const props = defineProps<{
   selectedIds: string[];
   groups?: ArchiveGroup[];
   publicationBusyIds?: string[];
+  downloadBusy?: boolean;
 }>();
 
 const emit = defineEmits<{
   search: [];
   refresh: [];
   removeSelected: [];
-  translateSelected: [];
+  downloadSelected: [];
   openDetail: [id: string];
   toggleSelection: [id: string, checked: boolean];
   toggleSelectAll: [checked: boolean];

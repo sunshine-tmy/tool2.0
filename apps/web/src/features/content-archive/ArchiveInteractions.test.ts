@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-/** 展示组件的真实按钮/输入事件：验证管理动作、媒体导航、平台筛选与双语状态。 */
+/** 展示组件的真实按钮/输入事件：验证管理动作、媒体导航、平台筛选与原文展示。 */
 import { mount } from "@vue/test-utils";
 import { NSelect, NInput, NCheckbox, NModal } from "naive-ui";
 import { describe, expect, it, vi } from "vitest";
@@ -7,7 +7,6 @@ import ArchiveListPanel from "./ArchiveListPanel.vue";
 import XhsResultPanel from "./XhsResultPanel.vue";
 import XhsDetailDrawer from "./XhsDetailDrawer.vue";
 import MediaGallery from "./MediaGallery.vue";
-import BilingualContent from "./BilingualContent.vue";
 import { archiveFixture, listFixture, translationFixture } from "./__tests__/fixtures";
 
 describe("归档组件交互", () => {
@@ -46,14 +45,14 @@ describe("归档组件交互", () => {
     expect(wrapper.emitted("update:keyword")).toEqual([["晚霞"]]);
     wrapper.findComponent(NCheckbox).vm.$emit("update:checked", true);
     expect(wrapper.emitted("toggleSelectAll")).toEqual([[true]]);
-    for (const text of ["刷新", "删除所选", "翻译所选"])
+    for (const text of ["刷新", "删除所选"])
       await wrapper
         .findAll("button")
         .find((button) => button.text().includes(text))!
         .trigger("click");
     expect(wrapper.emitted("refresh")).toHaveLength(1);
     expect(wrapper.emitted("removeSelected")).toHaveLength(1);
-    expect(wrapper.emitted("translateSelected")).toHaveLength(1);
+    expect(wrapper.text()).not.toContain("翻译所选");
     const video = wrapper.get("video");
     Object.defineProperty(video.element, "duration", { configurable: true, value: 1 });
     await video.trigger("loadedmetadata");
@@ -62,11 +61,9 @@ describe("归档组件交互", () => {
     expect((video.element as HTMLVideoElement).currentTime).toBe(0.1);
     wrapper.unmount();
   });
-  it("结果区复制三种文案、编辑/恢复和截帧事件均传入原归档", async () => {
+  it("结果区仅复制原文，截帧事件传入原归档", async () => {
     const item = archiveFixture({ platform: "douyin", translation: translationFixture(), warnings: ["验收提示"] });
-    const copy = vi.fn(),
-      edit = vi.fn(),
-      reset = vi.fn();
+    const copy = vi.fn();
     const wrapper = mount(XhsResultPanel, {
       props: {
         current: item,
@@ -75,31 +72,25 @@ describe("归档组件交互", () => {
         copyCurrent: copy,
         zipUrl: () => "/zip",
         refreshItem: vi.fn(),
-        translateCurrent: vi.fn(),
-        editTranslation: edit,
-        resetTranslation: reset,
-        hasEdited: () => true,
         formatDate: () => "时间"
       },
       global: { stubs: { MediaGallery: true } }
     });
-    for (const text of ["复制中文", "复制英文", "复制中英双语", "编辑英文", "恢复机器翻译"])
+    for (const text of ["复制全文"])
       await wrapper
         .findAll("button")
         .find((button) => button.text() === text)!
         .trigger("click");
-    expect(copy.mock.calls.map(([language]) => language)).toEqual(["zh", "en", "both"]);
-    expect(edit).toHaveBeenCalledWith(item);
-    expect(reset).toHaveBeenCalledWith(item);
+    expect(copy).toHaveBeenCalledOnce();
+    expect(wrapper.text()).not.toContain("编辑英文");
+    expect(wrapper.text()).not.toContain("恢复机器翻译");
     wrapper.findComponent(MediaGallery).vm.$emit("frameSaved", item);
     expect(wrapper.emitted("frameSaved")?.[0]).toEqual([item]);
     expect(wrapper.text()).toContain("验收提示");
     wrapper.unmount();
   });
-  it("居中详情弹窗编辑/恢复/关闭事件与媒体更新不丢失", async () => {
+  it("居中详情弹窗关闭事件与媒体更新不丢失", async () => {
     const item = archiveFixture({ translation: translationFixture() });
-    const edit = vi.fn(),
-      reset = vi.fn();
     const wrapper = mount(XhsDetailDrawer, {
       props: {
         open: true,
@@ -107,43 +98,16 @@ describe("归档组件交互", () => {
         detail: item,
         formatDate: () => "时间",
         removeItem: vi.fn(),
-        translateDetail: vi.fn(),
-        editTranslation: edit,
-        resetTranslation: reset,
-        hasEdited: () => true,
         zipUrl: () => "/zip"
       },
       global: { stubs: { Teleport: true, MediaGallery: true } }
     });
-    for (const text of ["编辑英文", "恢复机器翻译"])
-      await wrapper
-        .findAll("button")
-        .find((button) => button.text() === text)!
-        .trigger("click");
-    expect(edit).toHaveBeenCalledWith(item);
-    expect(reset).toHaveBeenCalledWith(item);
+    expect(wrapper.text()).not.toContain("编辑英文");
+    expect(wrapper.text()).not.toContain("恢复机器翻译");
     wrapper.findComponent(MediaGallery).vm.$emit("frameSaved", item);
     expect(wrapper.emitted("frameSaved")?.[0]).toEqual([item]);
     wrapper.findComponent(NModal).vm.$emit("update:show", false);
     expect(wrapper.emitted("update:open")).toEqual([[false]]);
     wrapper.unmount();
   });
-  it.each(["ready", "failed", "queued", "installing", "stale", "translating"] as const)(
-    "翻译 %s 的状态和失败反馈可辨认",
-    (status) => {
-      const item = archiveFixture({
-        topics: [{ id: "topic-1", source: "风景" }],
-        translation: {
-          ...translationFixture(),
-          status,
-          error: status === "failed" ? { code: "TEST_FAILED", message: "模型不可用" } : undefined
-        }
-      });
-      const wrapper = mount(BilingualContent, { props: { item } });
-      expect(wrapper.get(".translation-status").text()).not.toBe("");
-      expect(wrapper.text()).toContain("Landscape");
-      if (status === "failed") expect(wrapper.text()).toContain("模型不可用");
-      wrapper.unmount();
-    }
-  );
 });

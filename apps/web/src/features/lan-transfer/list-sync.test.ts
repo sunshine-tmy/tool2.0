@@ -18,8 +18,17 @@ describe("LAN cross-device list synchronization", () => {
     expect(refresh).toHaveBeenCalledTimes(2);
     stop();
     window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("online"));
     await vi.advanceTimersByTimeAsync(6000);
     expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes immediately when the network comes back online", async () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    stop = startLanListSync(refresh);
+    window.dispatchEvent(new Event("online"));
+    expect(refresh).toHaveBeenCalledOnce();
   });
 
   it("pauses while hidden and synchronizes immediately when visible", async () => {

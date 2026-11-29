@@ -2,7 +2,7 @@
  * 中文模块说明：验证桌面局域网网关只代理传输页面与 API，并限制客户端网络范围。
  */
 import http from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { listTools } from "@toolbox/shared";
 import { isPrivateLanIPv4 } from "../domains/lan-transfer/access";
 import { isPrivateLanClientAddress, startDesktopLanGateway } from "../runtime/desktop-lan-gateway";
@@ -12,11 +12,47 @@ describe("desktop LAN gateway", () => {
   let gateway: Awaited<ReturnType<typeof startDesktopLanGateway>> | undefined;
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await gateway?.close();
     gateway = undefined;
     if (upstream?.listening) await closeServer(upstream);
     upstream = undefined;
   });
+
+  it("falls back when Windows denies the preferred port and keeps the real listener probeable", async () => {
+    upstream = http.createServer((_request, response) => response.end("ok"));
+    const origin = await listen(upstream);
+    vi.spyOn(http.Server.prototype, "listen").mockImplementationOnce(function (this: http.Server) {
+      queueMicrotask(() => this.emit("error", Object.assign(new Error("reserved port"), { code: "EACCES" })));
+      return this;
+    });
+    gateway = await startDesktopLanGateway(origin, 46373);
+    expect(gateway.port).toBeGreaterThan(0);
+    expect(await gateway.probe("127.0.0.1")).toBe(true);
+    expect(gateway.activeRequests).toBe(0);
+    expect((await fetch(`http://127.0.0.1:${gateway.port}/api/v1/lan-access/check`, { method: "POST" })).status).toBe(
+      404
+    );
+  });
+
+  it("bounds shutdown even with a live event stream and releases its upstream connection", async () => {
+    let upstreamClosed = false;
+    upstream = http.createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write("data: active\n\n");
+      response.once("close", () => {
+        upstreamClosed = true;
+      });
+    });
+    gateway = await startDesktopLanGateway(await listen(upstream), 0);
+    const response = await fetch(`http://127.0.0.1:${gateway.port}/api/v1/tasks/task-123/events`);
+    expect(gateway.activeRequests).toBe(1);
+    expect(await gateway.probe("127.0.0.1")).toBe(true);
+    await gateway.close();
+    await response.body?.cancel().catch(() => undefined);
+    await vi.waitFor(() => expect(upstreamClosed).toBe(true));
+    gateway = undefined;
+  }, 10_000);
 
   it("proxies approved LAN tool pages and APIs without exposing management or unrelated routes", async () => {
     const requests: Array<{ method?: string; url?: string; origin?: string; body: string }> = [];
@@ -104,7 +140,7 @@ describe("desktop LAN gateway", () => {
       expect(modulePage.status).toBe(201);
       expect(await modulePage.json()).toEqual({ path: pagePath });
     }
-    expect(requests).toHaveLength(28);
+    expect(requests).toHaveLength(15 + listTools().length);
     for (const path of [
       "/api/v1/tools/json-format",
       "/api/v1/tools/json-format/process",
@@ -119,7 +155,7 @@ describe("desktop LAN gateway", () => {
     ]) {
       expect((await fetch(`http://127.0.0.1:${gateway.port}${path}`, { method: "POST" })).status).toBe(404);
     }
-    expect(requests).toHaveLength(28);
+    expect(requests).toHaveLength(15 + listTools().length);
   });
 
   it("rejects cross-site, forged Host and ambiguous paths before forwarding", async () => {

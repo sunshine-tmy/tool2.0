@@ -2,7 +2,7 @@
  * 中文模块说明：共享契约层，负责跨前后端复用的类型、Schema、响应和领域常量
  */
 import { Type, type Static } from "@sinclair/typebox";
-import { ArchiveVideoEditSchema } from "./video-edit";
+import { ArchiveVideoEditSchema, ArchiveEditFileSchema } from "./video-edit";
 
 const XhsEntityIdSchema = Type.String({ minLength: 6, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" });
 
@@ -232,6 +232,17 @@ export const XhsArchiveMediaSchema = Type.Object(
     frameSourceMediaId: Type.Optional(XhsEntityIdSchema),
     frameTimestampMs: Type.Optional(Type.Integer({ minimum: 0 })),
     audioEdit: Type.Optional(ArchiveVideoEditSchema),
+    rotationEdit: Type.Optional(
+      Type.Object(
+        {
+          source: ArchiveEditFileSchema,
+          assets: Type.Array(ArchiveEditFileSchema),
+          angle: Type.Union([Type.Literal(0), Type.Literal(90), Type.Literal(180), Type.Literal(270)]),
+          resultChecksum: Type.String({ pattern: "^[a-f0-9]{64}$" })
+        },
+        { additionalProperties: false }
+      )
+    ),
     derivedFromImages: Type.Optional(
       Type.Array(
         Type.Object(

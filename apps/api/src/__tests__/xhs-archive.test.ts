@@ -103,28 +103,7 @@ describe("xhs archive api", () => {
       totalBytes: image.length
     });
     expect(detail.media).toHaveLength(1);
-    const batchTranslation = await app.inject({
-      method: "POST",
-      url: "/api/v1/tools/xhs-archive/translation/batches",
-      payload: { mode: "selected", itemIds: [detail.id] }
-    });
-    expect([200, 202]).toContain(batchTranslation.statusCode);
-    const translated = await waitForTranslation(app, detail.id);
-    expect(translated.translation).toMatchObject({ status: "ready", title: { machine: "EN:测试笔记" } });
-    const translationTask = await waitForUnifiedTask(app, translated.translation.taskId);
-    expect(translationTask).toMatchObject({ toolId: "xhs-translation", status: "completed" });
-
-    const conflict = await app.inject({
-      method: "PATCH",
-      url: `/api/v1/tools/xhs-archive/items/${detail.id}/translation`,
-      payload: { sourceHash: "0".repeat(64), title: { edited: "冲突编辑" }, topics: [] }
-    });
-    expect(conflict.statusCode).toBe(409);
-    expect(conflict.json()).toMatchObject({
-      success: false,
-      error: { code: "XHS_TRANSLATION_SOURCE_CHANGED" },
-      requestId: expect.any(String)
-    });
+    expect(detail.translation).toBeUndefined();
 
     const preview = await app.inject({
       method: "GET",
@@ -206,7 +185,6 @@ describe("xhs archive api", () => {
       });
       const task = await waitForTask(app, created.json().data.id);
       expect(task.status).toBe("completed");
-      await waitForTranslation(app, task.archiveId);
       const detailUrl = `/api/v1/tools/xhs-archive/items/${task.archiveId}`;
       const initial = (await app.inject({ method: "GET", url: detailUrl })).json().data;
       const sourceMedia = initial.media[0];
@@ -263,7 +241,6 @@ describe("xhs archive api", () => {
       const refreshed = await app.inject({ method: "POST", url: `${detailUrl}/refresh` });
       const refreshTask = await waitForTask(app, refreshed.json().data.id);
       expect(refreshTask.status).toBe("completed");
-      await waitForTranslation(app, task.archiveId);
       const afterRefresh = (await app.inject({ method: "GET", url: detailUrl })).json().data;
       expect(
         afterRefresh.media.filter((media: { frameSourceMediaId?: string }) => media.frameSourceMediaId)
@@ -344,7 +321,6 @@ describe("xhs archive api", () => {
       });
       const task = await waitForTask(app, created.json().data.id);
       expect(task.status).toBe("completed");
-      await waitForTranslation(app, task.archiveId);
       const detailUrl = `/api/v1/tools/xhs-archive/items/${task.archiveId}`;
       const detail = (await app.inject({ method: "GET", url: detailUrl })).json().data;
       const response = await app.inject({
@@ -384,12 +360,7 @@ describe("xhs archive api", () => {
       app.inject({ method: "GET", url: "/api/v1/tools/xhs-archive/tasks/bad!" }),
       app.inject({ method: "GET", url: "/api/v1/tools/xhs-archive/items?type=unsupported" }),
       app.inject({ method: "GET", url: "/api/v1/tools/xhs-archive/items/abcdef/media/ghijkl?download=2" }),
-      app.inject({ method: "POST", url: "/api/v1/tools/xhs-archive/items", payload: {} }),
-      app.inject({
-        method: "PATCH",
-        url: "/api/v1/tools/xhs-archive/items/abcdef/translation",
-        payload: { sourceHash: "invalid", title: { edited: "Title" }, topics: [] }
-      })
+      app.inject({ method: "POST", url: "/api/v1/tools/xhs-archive/items", payload: {} })
     ]);
 
     for (const response of responses) {
@@ -423,12 +394,7 @@ describe("xhs archive api", () => {
       data: { status: expect.any(String), authenticated: expect.any(Boolean) },
       requestId: expect.any(String)
     });
-    expect(translationRuntime.statusCode).toBe(200);
-    expect(translationRuntime.json()).toMatchObject({
-      success: true,
-      data: { status: expect.any(String), modelId: "Helsinki-NLP/opus-mt-zh-en" },
-      requestId: expect.any(String)
-    });
+    expect(translationRuntime.statusCode).toBe(404);
     expect(list.statusCode).toBe(200);
     expect(list.json()).toMatchObject({
       success: true,
@@ -530,26 +496,6 @@ async function waitForTask(app: Awaited<ReturnType<typeof createApp>>, id: strin
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error("XHS archive task timed out");
-}
-
-async function waitForTranslation(app: Awaited<ReturnType<typeof createApp>>, id: string) {
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    const response = await app.inject({ method: "GET", url: `/api/v1/tools/xhs-archive/items/${id}` });
-    const item = response.json().data;
-    if (item.translation?.status === "ready" || item.translation?.status === "failed") return item;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error("XHS translation task timed out");
-}
-
-async function waitForUnifiedTask(app: Awaited<ReturnType<typeof createApp>>, id: string) {
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    const response = await app.inject({ method: "GET", url: `/api/v1/tasks/${id}` });
-    const task = response.json().data;
-    if (task.status === "completed" || task.status === "failed") return task;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error("Unified task timed out");
 }
 
 function framePayload(sourceMediaId: string, timestampMs: number, png: Buffer) {

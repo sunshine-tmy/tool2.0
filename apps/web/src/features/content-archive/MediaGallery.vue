@@ -1,4 +1,4 @@
-<!-- 中文模块说明：小红书归档前端模块，负责列表、详情、媒体和翻译交互 -->
+<!-- 中文模块说明：小红书归档前端模块，负责列表、详情、媒体和原文交互 -->
 <template>
   <div class="media-gallery" :class="{ 'is-compact': compact }" data-tour="archive-detail-gallery">
     <div v-if="media" class="media-stage">
@@ -34,7 +34,7 @@
           class="media-nav media-nav-prev"
           type="button"
           aria-label="上一张"
-          :disabled="selected === 0"
+          :disabled="selected === 0 || !!rotationDirection"
           @click="changeMedia(-1)"
         >
           <ChevronLeft :size="24" />
@@ -43,7 +43,7 @@
           class="media-nav media-nav-next"
           type="button"
           aria-label="下一张"
-          :disabled="selected === visualMedia.length - 1"
+          :disabled="selected === visualMedia.length - 1 || !!rotationDirection"
           @click="changeMedia(1)"
         >
           <ChevronRight :size="24" />
@@ -60,6 +60,7 @@
           type="button"
           :aria-label="`预览媒体 ${index + 1}`"
           :class="{ active: selected === index }"
+          :disabled="!!rotationDirection"
           @click="selected = index"
         >
           <img
@@ -103,37 +104,77 @@
         </button>
       </div>
       <div class="media-actions" data-tour="archive-detail-media-actions">
-        <div v-if="isVideoMedia(media)" class="frame-capture-actions">
+        <div class="media-primary-actions">
+          <div class="media-rotation-actions" role="group" aria-label="旋转当前素材">
+            <n-tooltip>
+              <template #trigger>
+                <n-button
+                  size="small"
+                  class="media-rotate-button"
+                  aria-label="向左旋转 90°并保存"
+                  :disabled="savingFrame || deletingFrame || !!rotationDirection"
+                  :loading="rotationDirection === 'left'"
+                  @click="rotateCurrentMedia('left')"
+                >
+                  <template #icon><RotateCcw :size="16" aria-hidden="true" /></template>
+                </n-button>
+              </template>
+              向左旋转 90°
+            </n-tooltip>
+            <n-tooltip>
+              <template #trigger>
+                <n-button
+                  size="small"
+                  class="media-rotate-button"
+                  aria-label="向右旋转 90°并保存"
+                  :disabled="savingFrame || deletingFrame || !!rotationDirection"
+                  :loading="rotationDirection === 'right'"
+                  @click="rotateCurrentMedia('right')"
+                >
+                  <template #icon><RotateCw :size="16" aria-hidden="true" /></template>
+                </n-button>
+              </template>
+              向右旋转 90°
+            </n-tooltip>
+          </div>
+          <div v-if="isVideoMedia(media)" class="frame-capture-actions">
+            <n-button
+              size="small"
+              type="primary"
+              :disabled="!canCaptureFrame"
+              :loading="savingFrame"
+              @click="saveCurrentFrame"
+            >
+              保存当前帧
+            </n-button>
+          </div>
+        </div>
+        <div class="media-secondary-actions">
+          <n-button tag="a" :href="mediaUrl(media.downloadUrl)" size="small" secondary :disabled="!!rotationDirection">
+            <template #icon><Download :size="15" /></template>下载当前媒体
+          </n-button>
+          <div v-if="isVideoMedia(media)" class="media-editor-actions" role="group" aria-label="视频编辑操作">
+            <n-button size="small" :disabled="!!rotationDirection" @click="openCutEditor">视频编辑</n-button>
+          </div>
           <n-button
+            v-if="media.kind === 'image' && !media.frameSourceMediaId"
             size="small"
-            type="primary"
-            :disabled="!canCaptureFrame"
-            :loading="savingFrame"
-            @click="saveCurrentFrame"
+            :disabled="!!rotationDirection"
+            @click="openSlideshow"
+            >图集生成视频</n-button
           >
-            保存当前帧
+          <n-button
+            v-if="isCapturedVideoFrame(media)"
+            size="small"
+            type="error"
+            secondary
+            :loading="deletingFrame"
+            :disabled="deletingFrame || savingFrame || !!rotationDirection"
+            @click="removeCurrentFrame"
+          >
+            <template #icon><Trash2 :size="15" /></template>删除截帧
           </n-button>
         </div>
-        <n-button tag="a" :href="mediaUrl(media.downloadUrl)" size="small" secondary>
-          <template #icon><Download :size="15" /></template>下载当前媒体
-        </n-button>
-        <div v-if="isVideoMedia(media)" class="media-editor-actions" role="group" aria-label="视频编辑操作">
-          <n-button size="small" @click="openCutEditor">视频编辑</n-button>
-        </div>
-        <n-button v-if="media.kind === 'image' && !media.frameSourceMediaId" size="small" @click="openSlideshow"
-          >图集生成视频</n-button
-        >
-        <n-button
-          v-if="isCapturedVideoFrame(media)"
-          size="small"
-          type="error"
-          secondary
-          :loading="deletingFrame"
-          :disabled="deletingFrame || savingFrame"
-          @click="removeCurrentFrame"
-        >
-          <template #icon><Trash2 :size="15" /></template>删除截帧
-        </n-button>
       </div>
       <small v-if="isVideoMedia(media)" class="frame-feedback frame-capture-feedback" aria-live="polite">{{
         frameMessage || frameHint
@@ -183,9 +224,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onScopeDispose, ref, watch } from "vue";
-import { NButton, NImage } from "naive-ui";
-import { Camera, ChevronLeft, ChevronRight, Download, Headphones, Music2, Play, Trash2 } from "lucide-vue-next";
+import { computed, defineAsyncComponent, nextTick, onScopeDispose, ref, watch } from "vue";
+import { NButton, NImage, NTooltip } from "naive-ui";
+import {
+  Camera,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Headphones,
+  Music2,
+  Play,
+  RotateCw,
+  RotateCcw,
+  Trash2
+} from "lucide-vue-next";
 import type { ContentArchiveItem } from "@toolbox/shared";
 import { resolveBackendUrl } from "../../shared/config/runtime";
 import { formatApiError, isApiErrorCancelled } from "../../shared/http/http";
@@ -252,6 +304,7 @@ const videoPaused = ref(true);
 const videoFrameReady = ref(false);
 const savingFrame = ref(false);
 const deletingFrame = ref(false);
+const rotationDirection = ref<"left" | "right">();
 const frameMessage = ref("");
 // 只缓存已经解码的微缩画面；切换为 preload=none 后也能显示，不预加载整组视频。
 const videoThumbnails = ref(new Map<string, string | undefined>());
@@ -262,6 +315,7 @@ const canCaptureFrame = computed(
     videoFrameReady.value &&
     !savingFrame.value &&
     !deletingFrame.value &&
+    !rotationDirection.value &&
     Boolean(videoElement.value?.videoWidth && videoElement.value.videoHeight)
 );
 const frameHint = computed(() => {
@@ -306,6 +360,39 @@ watch(
   }
 );
 
+async function rotateCurrentMedia(direction: "left" | "right") {
+  const source = media.value;
+  if (!source || rotationDirection.value || savingFrame.value || deletingFrame.value) return;
+  const generation = itemGeneration,
+    itemId = props.item.id;
+  const current = () => itemGeneration === generation && props.item.id === itemId && !requestScope.aborted;
+  rotationDirection.value = direction;
+  try {
+    videoElement.value?.pause();
+    pauseSoundtracks();
+    const accepted = await confirm(
+      `将当前素材${direction === "left" ? "向左" : "向右"}旋转 90°并保存到归档？预览、下载与封面将同步更新。` +
+        (source.audioEdit ? " 已有剪辑、水印和配乐会作为完整成品旋转；后续编辑以旋转后的成品为起点。" : ""),
+      { title: "旋转归档素材", positiveText: "旋转并保存" }
+    );
+    if (!accepted || !current() || media.value?.checksum !== source.checksum) return;
+    frameMessage.value = "正在旋转并保存，请稍候…";
+    const updated = await contentArchiveApi.rotateMedia(
+      itemId,
+      source.id,
+      { direction, checksum: source.checksum },
+      requestScope.signal
+    );
+    if (!current()) return;
+    emit("mediaUpdated", updated);
+    await nextTick();
+    if (current()) frameMessage.value = "旋转已保存，封面与下载素材已同步更新";
+  } catch (error) {
+    if (current() && !isApiErrorCancelled(error)) frameMessage.value = formatApiError(error, "旋转归档素材失败");
+  } finally {
+    rotationDirection.value = undefined;
+  }
+}
 function mediaUrl(url: string) {
   return resolveBackendUrl(url);
 }
@@ -791,35 +878,58 @@ function changeMedia(direction: -1 | 1) {
   display: flex;
   width: min(100%, 520px);
   align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 12px;
   flex-wrap: wrap;
 }
 .media-actions :deep(.n-button) {
-  height: 30px;
+  height: 32px;
   padding: 0 10px;
+}
+.media-primary-actions,
+.media-secondary-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.media-secondary-actions {
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.media-actions :deep(.media-rotate-button) {
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
 }
 .media-editor-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 .frame-capture-feedback {
-  margin-top: -5px;
-  line-height: 1.4;
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
 }
 .frame-feedback {
   width: min(100%, 520px);
-  color: #758096;
+  color: var(--color-text-secondary);
 }
 .is-compact .frame-feedback {
   width: min(100%, 480px);
 }
+.media-rotation-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+}
 .frame-capture-actions {
   display: flex;
   flex-shrink: 0;
-  margin-right: auto;
 }
 .media-empty {
   display: grid;
@@ -869,6 +979,22 @@ function changeMedia(direction: -1 | 1) {
   }
   .soundtrack-player > span {
     font-size: 0;
+  }
+}
+@media (max-width: 420px) {
+  .media-secondary-actions {
+    flex-basis: 100%;
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .media-actions :deep(.n-button) {
+    height: 44px;
+  }
+  .media-actions :deep(.media-rotate-button) {
+    width: 44px;
+    min-width: 44px;
   }
 }
 </style>

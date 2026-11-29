@@ -22,6 +22,7 @@ import { registerLanChunkRoutes } from "./chunk-routes";
 import { createLanFileStore, createLanNoteStore } from "./repositories";
 import { createLanUploadStore } from "./uploads";
 import { lanFailureResponses } from "./route-contract";
+import { desktopLanService } from "../../runtime/desktop-lan-service";
 
 type RegisterLanTransferRoutesOptions = {
   app: FastifyInstance;
@@ -107,7 +108,7 @@ function registerLanTransferNamespace(
       const noteBytes = await noteStore.totalSize();
       const reservedUploadBytes = await uploadStore.totalDeclaredSize();
       return ok({
-        lanUrls: getLanWebUrls(config.lanTransferWebPort),
+        lanUrls: desktopLanService(config)?.shareUrls() ?? getLanWebUrls(config.lanTransferWebPort),
         retentionDays: config.lanTransferRetentionDays,
         maxFileBytes: config.lanTransferMaxFileBytes,
         maxStorageBytes: config.lanTransferMaxStorageBytes,

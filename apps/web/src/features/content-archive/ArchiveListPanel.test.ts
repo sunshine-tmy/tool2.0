@@ -161,8 +161,7 @@ describe("XHS archive list panel", () => {
       await clickButton("刷新");
       expect(wrapper.emitted("refresh")).toHaveLength(1);
       expect(wrapper.get(".archive-selection-info").text()).toContain("共 1 条，已选 1 条");
-      await clickButton("翻译所选 1 条");
-      expect(wrapper.emitted("translateSelected")).toHaveLength(1);
+      expect(wrapper.text()).not.toContain("翻译所选");
       await clickButton("删除所选 1");
       expect(wrapper.emitted("removeSelected")).toHaveLength(1);
       await clickButton("取消选择");
@@ -172,11 +171,7 @@ describe("XHS archive list panel", () => {
       expect(actions.text()).not.toContain("删除所选");
       expect(actions.text()).not.toContain("取消选择");
       expect(wrapper.get(".archive-selection-info").text()).not.toContain("已选");
-      const translate = actions.findAll("button").find((button) => button.text() === "补全未翻译内容")!;
-      expect(translate.text()).toBe("补全未翻译内容");
-      expect(translate.attributes("title")).toContain("当前筛选范围");
-      await translate.trigger("click");
-      expect(wrapper.emitted("translateSelected")).toHaveLength(2);
+      expect(actions.text()).not.toContain("补全未翻译内容");
       expect(wrapper.props()).toMatchObject({ keyword: "测试", sort: "published-asc", page: 2 });
     } finally {
       wrapper.unmount();

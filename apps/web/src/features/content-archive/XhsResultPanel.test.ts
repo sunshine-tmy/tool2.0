@@ -10,7 +10,7 @@ import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import type { ContentArchiveItem } from "@toolbox/shared";
 import XhsResultPanel from "./XhsResultPanel.vue";
-import BilingualContent from "./BilingualContent.vue";
+import ArchiveTextContent from "./ArchiveTextContent.vue";
 import MediaGallery from "./MediaGallery.vue";
 
 const item = {
@@ -29,7 +29,6 @@ describe("XHS result panel", () => {
     const copyDescription = vi.fn();
     const copyCurrent = vi.fn();
     const refreshItem = vi.fn();
-    const translateCurrent = vi.fn();
     const ButtonStub = defineComponent({ template: '<button v-bind="$attrs"><slot name="icon" /><slot /></button>' });
     const wrapper = mount(XhsResultPanel, {
       props: {
@@ -39,10 +38,6 @@ describe("XHS result panel", () => {
         copyCurrent,
         zipUrl: (id: string) => `/zip/${id}`,
         refreshItem,
-        translateCurrent,
-        editTranslation: vi.fn(),
-        resetTranslation: vi.fn(),
-        hasEdited: () => false,
         formatDate: () => "刚刚"
       },
       global: {
@@ -51,10 +46,9 @@ describe("XHS result panel", () => {
           NTag: defineComponent({ template: "<span><slot /></span>" }),
           NAlert: defineComponent({ template: "<div><slot /></div>" }),
           MediaGallery: true,
-          BilingualContent: true,
+          ArchiveTextContent: true,
           Copy: true,
           ExternalLink: true,
-          Languages: true,
           PackageOpen: true,
           RefreshCw: true
         }
@@ -66,24 +60,22 @@ describe("XHS result panel", () => {
     expect(wrapper.emitted("editWatermark")).toEqual([["video-123"]]);
     wrapper.findComponent(MediaGallery).vm.$emit("editAudio", "video-456");
     expect(wrapper.emitted("editAudio")).toEqual([["video-456"]]);
-    wrapper.findComponent(BilingualContent).vm.$emit("copy", "结果正文", "正文");
+    wrapper.findComponent(ArchiveTextContent).vm.$emit("copy", "结果正文", "正文");
     expect(wrapper.emitted("copy")).toEqual([["结果正文", "正文"]]);
     const heading = wrapper.get(".result-head");
     expect(heading.element.children).toHaveLength(2);
     expect(heading.get(".result-summary .result-title").text()).toContain("已存档");
     expect(heading.get(".result-summary h3").text()).toBe("获取结果");
-    expect(heading.get('[role="group"][aria-label="归档结果操作"]').findAll("button, a")).toHaveLength(9);
+    expect(heading.get('[role="group"][aria-label="归档结果操作"]').findAll("button, a")).toHaveLength(5);
     const buttons = wrapper.findAll("button");
     await buttons[0]?.trigger("click");
     await buttons[1]?.trigger("click");
     await buttons.find((button) => button.text() === "重新获取")?.trigger("click");
-    await buttons.find((button) => button.text() === "生成英文")?.trigger("click");
     expect(copyDescription).toHaveBeenCalledOnce();
-    expect(copyCurrent).toHaveBeenCalledWith("zh");
+    expect(copyCurrent).toHaveBeenCalledWith();
     expect(refreshItem).toHaveBeenCalledWith("archive-1");
-    expect(translateCurrent).toHaveBeenCalledOnce();
-    await wrapper.setProps({ hasEdited: () => true });
-    expect(wrapper.get(".result-actions").findAll("button, a")).toHaveLength(10);
+    expect(wrapper.text()).not.toContain("生成英文");
+    expect(wrapper.get(".result-actions").findAll("button, a")).toHaveLength(5);
     expect(wrapper.get(".result-summary p").text()).toBe("内容和媒体已保存到本机，可随时预览或下载。");
     await wrapper.setProps({ current: { ...item, platform: "local" } });
     expect(wrapper.text()).not.toContain("原链接");

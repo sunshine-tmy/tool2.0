@@ -1,4 +1,4 @@
-<!-- 中文模块说明：小红书归档前端模块，负责列表、详情、媒体和翻译交互 -->
+<!-- 中文模块说明：小红书归档前端模块，负责列表、详情、媒体和原文交互 -->
 <template>
   <n-modal
     :show="props.open"
@@ -29,7 +29,7 @@
       />
       <div class="detail-meta" data-tour="archive-detail-text">
         <ArchiveFacts :item="props.detail" :format-date="props.formatDate" />
-        <BilingualContent :item="props.detail" compact @copy="(text, label) => emit('copy', text, label)" />
+        <ArchiveTextContent :item="props.detail" compact @copy="(text, label) => emit('copy', text, label)" />
       </div>
     </template>
     <template #footer>
@@ -49,23 +49,7 @@
         <n-button type="error" secondary @click="props.removeItem">
           <template #icon><Trash2 :size="15" /></template>删除存档
         </n-button>
-        <n-button v-if="props.detail" secondary @click="props.translateDetail">
-          <template #icon><Languages :size="15" /></template>生成英文
-        </n-button>
-        <n-button
-          v-if="props.detail"
-          :disabled="!canEditTranslation(props.detail)"
-          secondary
-          @click="props.editTranslation(props.detail)"
-          >编辑英文</n-button
-        >
-        <n-button
-          v-if="props.detail && props.hasEdited(props.detail)"
-          secondary
-          @click="props.resetTranslation(props.detail)"
-        >
-          恢复机器翻译
-        </n-button>
+
         <n-button v-if="props.detail" tag="a" :href="props.zipUrl(props.detail.id)" type="primary"
           >下载全部 ZIP</n-button
         >
@@ -75,14 +59,15 @@
 </template>
 
 <script setup lang="ts">
-import { guideDialogBinding } from "../../shared/onboarding/contexts";
 import { NButton, NModal } from "naive-ui";
+import { guideDialogBinding } from "../../shared/onboarding/contexts";
+
 import { computed } from "vue";
-import { BadgeCheck, Languages, Trash2 } from "lucide-vue-next";
+import { BadgeCheck, Trash2 } from "lucide-vue-next";
 import type { ContentArchiveItem } from "@toolbox/shared";
 import ArchiveFacts from "./ArchiveFacts.vue";
-import { canEditTranslation } from "./presentation";
-import BilingualContent from "./BilingualContent.vue";
+
+import ArchiveTextContent from "./ArchiveTextContent.vue";
 import MediaGallery from "./MediaGallery.vue";
 
 const props = withDefaults(
@@ -95,10 +80,6 @@ const props = withDefaults(
     publicationLoading?: boolean;
     formatDate: (value: string) => string;
     removeItem: () => void | Promise<void>;
-    translateDetail: () => void | Promise<void>;
-    editTranslation: (item: ContentArchiveItem) => void;
-    resetTranslation: (item: ContentArchiveItem) => void | Promise<void>;
-    hasEdited: (item: ContentArchiveItem) => boolean;
     zipUrl: (id: string) => string;
   }>(),
   { publishedElsewhere: undefined }

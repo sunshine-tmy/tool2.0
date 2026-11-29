@@ -27,6 +27,13 @@
           :guest-description="guestModeDescription"
           :unlocking="unlocking"
           :pending-uploads="pendingUploads"
+          :desktop-host="desktopHost"
+          :checking="checkingConnection"
+          :repairing="repairingConnection"
+          :connection="connectionCheck"
+          :connection-progress="connectionProgress"
+          @check-connection="checkConnection(false)"
+          @repair-connection="checkConnection(true)"
           @copy-url="copyText(selectedShareUrl)"
           @unlock="unlockLanTransfer"
           @clear-pending="clearPendingUploadRecords"
@@ -144,6 +151,8 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
+import type { LanConnectionCheck } from "@toolbox/shared/lan";
+import { lanAccessApi } from "../../integrations/desktop/lan-access";
 import { NButton, NEmpty, NModal, NTabPane, NTabs, useMessage } from "naive-ui";
 import type { LanFileCategory, LanFileSortBy, LanFileSortOrder } from "@toolbox/shared";
 import { lanNoteLimits } from "@toolbox/shared";
@@ -251,6 +260,55 @@ let disposed = false;
 let stopListSync: (() => void) | undefined;
 let fileListRequest = 0;
 let noteListRequest = 0;
+let infoRequest = 0;
+let lastInfoRefresh = 0;
+const desktopHost = Boolean(window.toolboxDesktop);
+const checkingConnection = ref(false);
+const repairingConnection = ref(false);
+const connectionCheck = ref<LanConnectionCheck>();
+const connectionProgress = ref("");
+
+async function checkConnection(repair: boolean) {
+  if (checkingConnection.value || repairingConnection.value) return;
+  if (
+    repair &&
+    !(await confirmAction(
+      "将重新建立局域网监听。服务有活跃传输时会暂缓恢复；若端口变化，请在其他设备使用新的地址或二维码。",
+      { title: "恢复局域网连接", positiveText: "恢复连接" }
+    ))
+  )
+    return;
+  if (disposed) return;
+  checkingConnection.value = !repair;
+  repairingConnection.value = repair;
+  connectionProgress.value = repair ? "正在恢复局域网监听，请稍候…" : "正在检查主机和网卡连接…";
+  try {
+    const result = await lanAccessApi.check(repair);
+    if (disposed) return;
+    connectionCheck.value = result;
+    connectionProgress.value = "正在更新访问地址和二维码…";
+    await refreshLanInfo(true);
+    if (disposed) return;
+    if (result.status === "ready") {
+      message.success(repair ? "恢复操作已完成，主机监听正常" : "主机连接检查通过");
+    } else if (result.status === "busy") {
+      message.warning("当前有活跃请求，已暂缓恢复，请稍后重试");
+    } else if (result.status === "no-network") {
+      message.warning("未检测到可用局域网地址，请检查 Wi-Fi 或网线");
+    } else if (result.status === "local-only") {
+      message.warning("主机可响应，但网卡地址仍不可达，请查看连接详情");
+    } else {
+      message.error("局域网监听暂不可用，请查看连接详情");
+    }
+  } catch (error) {
+    if (!disposed && !isApiErrorCancelled(error))
+      message.error(formatApiError(error, repair ? "恢复局域网连接失败" : "检查局域网连接失败"));
+  } finally {
+    checkingConnection.value = false;
+    repairingConnection.value = false;
+    connectionProgress.value = "";
+  }
+}
 
 onMounted(async () => {
   // 页面初始化先读取访问能力和分享地址，再并行加载文件/图文列表，避免访客权限下误显示旧数据。
@@ -258,7 +316,13 @@ onMounted(async () => {
   await refreshLanInfo();
   await Promise.all([refreshLanFiles(), refreshLanNotes()]);
   if (!disposed) {
-    stopListSync = startLanListSync(() => Promise.all([loadLanFiles(true), loadLanNotes(true)]));
+    stopListSync = startLanListSync(() =>
+      Promise.all([
+        loadLanFiles(true),
+        loadLanNotes(true),
+        Date.now() - lastInfoRefresh >= 15_000 ? refreshLanInfo(true) : Promise.resolve()
+      ])
+    );
   }
 });
 
@@ -266,22 +330,22 @@ onUnmounted(() => {
   disposed = true;
   fileListRequest++;
   noteListRequest++;
+  infoRequest++;
   stopListSync?.();
   // 卸载时移除全局粘贴监听并释放图文预览 Blob URL，上传任务本身由队列作用域负责收敛。
   document.removeEventListener("paste", onLanFilesPaste);
   clearNoteImages();
 });
 
-async function refreshLanInfo() {
+async function refreshLanInfo(silent = false) {
+  const requestId = ++infoRequest;
+  lastInfoRefresh = Date.now();
   try {
-    lanInfo.value = await lanTransferApi.getInfo();
-    const currentHost = typeof window === "undefined" ? "" : window.location.hostname;
-    const currentHostIsShareable = lanInfo.value.lanUrls.some((url) => new URL(url).hostname === currentHost);
-    if (!currentHostIsShareable && lanInfo.value.lanUrls[0]) {
-      selectedShareUrl.value = lanInfo.value.lanUrls[0];
-    }
+    const info = await lanTransferApi.getInfo();
+    if (!disposed && requestId === infoRequest) lanInfo.value = info;
   } catch (error) {
-    if (!isApiErrorCancelled(error)) message.error(formatApiError(error, "获取传输服务信息失败"));
+    if (!silent && !disposed && requestId === infoRequest && !isApiErrorCancelled(error))
+      message.error(formatApiError(error, "获取传输服务信息失败"));
   }
 }
 

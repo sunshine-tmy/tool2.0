@@ -28,7 +28,7 @@ export const directoryDefinitions: ModuleDefinition[] = [
       {
         id: "organize",
         title: "内容整理",
-        chapters: [{ guideId: "archive-detail" }, { guideId: "archive-groups" }, { guideId: "archive-translation" }]
+        chapters: [{ guideId: "archive-detail" }, { guideId: "archive-groups" }]
       },
       {
         id: "images",
